@@ -1,6 +1,6 @@
 import streamlit as st 
 
- st.title("🏀 B-HVI 농구 분석 시스템") 
+ st.title("B-HVI 농구 분석 시스템") 
  st.set_page_config( 
  page_title="B-HVI 농구 분석", 
  layout="wide" 
