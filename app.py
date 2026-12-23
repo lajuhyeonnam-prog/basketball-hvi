@@ -14,23 +14,37 @@ import streamlit as st
 
  st.subheader("공격수 위치") 
 
- x1 = st.number_input("공격수 X좌표", value=5.0) 
- y1 = st.number_input("공격수 Y좌표", value=7.0) 
+ x1 = st.number_input( 
+ "공격수 X좌표", 
+ value=5.0 
+ ) 
+
+ y1 = st.number_input( 
+ "공격수 Y좌표", 
+ value=7.0 
+ ) 
 
  st.subheader("수비수 위치") 
 
- x2 = st.number_input("수비수 X좌표", value=6.0) 
- y2 = st.number_input("수비수 Y좌표", value=8.0) 
+ x2 = st.number_input( 
+ "수비수 X좌표", 
+ value=6.0 
+ ) 
+
+ y2 = st.number_input( 
+ "수비수 Y좌표", 
+ value=8.0 
+ ) 
 
  distance = math.sqrt( 
- (x2-x1)**2 + (y2-y1)**2 
+ (x2 - x1)**2 + (y2 - y1)**2 
  ) 
 
  st.header("📊 분석 결과") 
 
  st.metric( 
  "선수 사이 거리", 
- f"{distance:.2f}m" 
+ f"{distance:.2f} m" 
  ) 
 
  pressure = 1 / (1 + distance) 
@@ -42,7 +56,9 @@ import streamlit as st
 
  radius = st.slider( 
  "수비 영향 반경(m)", 
- 0.5, 5.0, 2.0 
+ min_value=0.5, 
+ max_value=5.0, 
+ value=2.0 
  ) 
 
  if distance <= radius: 
@@ -60,4 +76,6 @@ import streamlit as st
  r"P(d)=\frac{1}{1+d}" 
  ) 
 
- st.write("활용 개념: 평면좌표, 원의 방정식, 유리함수") 
+ st.write( 
+ "활용 개념: 평면좌표, 원의 방정식, 유리함수" 
+ ) 
