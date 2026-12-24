@@ -31,14 +31,12 @@ st.caption(
 
 @st.cache_resource(show_spinner=False)
 def load_model():
-
     from ultralytics import YOLO
-
     return YOLO("yolo11n.pt")
 
 
 # ==========================================
-# 3. 영상에서 프레임 추출
+# 3. 영상 프레임 추출
 # ==========================================
 
 def extract_frame(video_bytes, seconds, suffix=".mp4"):
@@ -47,21 +45,17 @@ def extract_frame(video_bytes, seconds, suffix=".mp4"):
         suffix=suffix,
         delete=False
     ) as f:
-
         f.write(video_bytes)
         path = f.name
 
     cap = None
 
     try:
-
         cap = cv2.VideoCapture(path)
 
         if not cap.isOpened():
-
             raise ValueError(
-                "영상을 열 수 없습니다. "
-                "MP4/H.264 형식을 확인하세요."
+                "영상을 열 수 없습니다. MP4/H.264 형식을 확인하세요."
             )
 
         fps = cap.get(cv2.CAP_PROP_FPS)
@@ -70,7 +64,6 @@ def extract_frame(video_bytes, seconds, suffix=".mp4"):
         duration = frames / fps if fps > 0 else 0.0
 
         if duration > 0 and seconds >= duration:
-
             raise ValueError(
                 f"분석 시점 {seconds:.1f}초가 "
                 f"영상 길이 {duration:.1f}초를 벗어났습니다."
@@ -84,7 +77,6 @@ def extract_frame(video_bytes, seconds, suffix=".mp4"):
         ok, frame = cap.read()
 
         if not ok:
-
             raise ValueError(
                 "선택한 시점에서 프레임을 읽지 못했습니다."
             )
@@ -92,7 +84,6 @@ def extract_frame(video_bytes, seconds, suffix=".mp4"):
         return frame, duration
 
     finally:
-
         if cap is not None:
             cap.release()
 
@@ -132,12 +123,7 @@ def detect(frame, conf):
 
     return pd.DataFrame(
         rows,
-        columns=[
-            "id",
-            "team",
-            "foot_x",
-            "foot_y"
-        ]
+        columns=["id", "team", "foot_x", "foot_y"]
     )
 
 
@@ -155,26 +141,19 @@ def validate_candidates(df):
     ]
 
     if not set(required).issubset(df.columns):
-
         raise ValueError(
             "필수 열: id, team, foot_x, foot_y"
         )
 
     data = df[required].copy()
 
-    for col in [
-        "id",
-        "foot_x",
-        "foot_y"
-    ]:
-
+    for col in ["id", "foot_x", "foot_y"]:
         data[col] = pd.to_numeric(
             data[col],
             errors="raise"
         )
 
     if data[required].isna().any().any():
-
         raise ValueError(
             "ID, 팀, 좌표에 빈칸이 있습니다."
         )
@@ -184,13 +163,11 @@ def validate_candidates(df):
     ].to_numpy(dtype=float)
 
     if not np.isfinite(numeric_data).all():
-
         raise ValueError(
             "ID와 좌표는 유효한 숫자여야 합니다."
         )
 
     if (data["id"] % 1 != 0).any():
-
         raise ValueError(
             "선수 ID는 정수여야 합니다."
         )
@@ -198,19 +175,13 @@ def validate_candidates(df):
     data["id"] = data["id"].astype(int)
 
     if data["id"].duplicated().any():
-
         raise ValueError(
             "선수 ID가 중복됐습니다."
         )
 
-    valid_teams = [
-        "GSW",
-        "NYK",
-        "EXCLUDE"
-    ]
+    valid_teams = ["GSW", "NYK", "EXCLUDE"]
 
     if not data["team"].isin(valid_teams).all():
-
         raise ValueError(
             "team은 GSW, NYK, EXCLUDE 중 하나여야 합니다."
         )
@@ -243,14 +214,11 @@ def analyze(
     ]
 
     if attackers.empty or defenders.empty:
-
         raise ValueError(
-            "공격수와 수비수를 각각 "
-            "한 명 이상 지정하세요."
+            "공격수와 수비수를 각각 한 명 이상 지정하세요."
         )
 
     if handler not in attackers.id.values:
-
         raise ValueError(
             "온볼 공격수는 공격팀 선수여야 합니다."
         )
@@ -268,9 +236,7 @@ def analyze(
                 ) * meters_per_pixel
             )
 
-            influence = radius / (
-                dist + radius
-            )
+            influence = radius / (dist + radius)
 
             pairs.append({
                 "attacker": int(a.id),
@@ -289,14 +255,10 @@ def analyze(
     ).influence.sum()
 
     atk = atk.rename(
-        columns={
-            "influence": "pressure"
-        }
+        columns={"influence": "pressure"}
     )
 
-    atk["space_score"] = (
-        1 / (1 + atk.pressure)
-    )
+    atk["space_score"] = 1 / (1 + atk.pressure)
 
     atk["BHVI_attack"] = (
         100
@@ -332,26 +294,17 @@ def analyze(
     # 점수 정규화
 
     for raw, score in [
-        (
-            "defensive_influence",
-            "BHVI_defense"
-        ),
-        (
-            "offball_influence",
-            "BHVI_offball"
-        )
+        ("defensive_influence", "BHVI_defense"),
+        ("offball_influence", "BHVI_offball")
     ]:
 
         maximum = dfs[raw].max()
 
         if maximum > 0:
-
             dfs[score] = (
                 100 * dfs[raw] / maximum
             )
-
         else:
-
             dfs[score] = 0.0
 
     return (
@@ -362,7 +315,7 @@ def analyze(
 
 
 # ==========================================
-# 7. 경기 화면에 점수 표시
+# 7. 경기 화면 점수 시각화
 # ==========================================
 
 def annotate(frame, df, atk, dfs):
@@ -370,55 +323,36 @@ def annotate(frame, df, atk, dfs):
     img = frame.copy()
 
     am = dict(
-        zip(
-            atk.attacker,
-            atk.BHVI_attack
-        )
+        zip(atk.attacker, atk.BHVI_attack)
     )
 
     dm = dict(
-        zip(
-            dfs.defender,
-            dfs.BHVI_defense
-        )
+        zip(dfs.defender, dfs.BHVI_defense)
     )
 
     om = dict(
-        zip(
-            dfs.defender,
-            dfs.BHVI_offball
-        )
+        zip(dfs.defender, dfs.BHVI_offball)
     )
 
-    # SyntaxError 수정 완료
-
+    # SyntaxError 수정된 부분
     for , p in df[
         df.team != "EXCLUDE"
     ].iterrows():
 
         x = int(p.foot_x)
         y = int(p.foot_y)
-
         pid = int(p.id)
 
         is_attack = pid in am
 
         if is_attack:
-
             color = (255, 155, 35)
-
-            text = (
-                f"A{pid} "
-                f"{am[pid]:.1f}"
-            )
+            text = f"A{pid} {am[pid]:.1f}"
 
         else:
-
             color = (50, 100, 255)
-
             text = (
-                f"D{pid} "
-                f"{dm[pid]:.1f} "
+                f"D{pid} {dm[pid]:.1f} "
                 f"OFF {om[pid]:.1f}"
             )
 
@@ -443,10 +377,7 @@ def annotate(frame, df, atk, dfs):
             3,
             min(
                 x + 10,
-                max(
-                    3,
-                    img.shape[1] - w - 5
-                )
+                max(3, img.shape[1] - w - 5)
             )
         )
 
@@ -541,11 +472,7 @@ with st.sidebar:
 
 upload = st.file_uploader(
     "NBA 경기 영상 업로드",
-    type=[
-        "mp4",
-        "mov",
-        "m4v"
-    ]
+    type=["mp4", "mov", "m4v"]
 )
 
 if upload is None:
@@ -569,16 +496,8 @@ video_key = (
 if st.session_state.get("video_key") != video_key:
 
     st.session_state["video_key"] = video_key
-
-    st.session_state.pop(
-        "candidates",
-        None
-    )
-
-    st.session_state.pop(
-        "result",
-        None
-    )
+    st.session_state.pop("candidates", None)
+    st.session_state.pop("result", None)
 
 
 # ==========================================
@@ -618,24 +537,13 @@ st.image(
 # 11. 프레임 변경 확인
 # ==========================================
 
-frame_key = (
-    video_key,
-    sec
-)
+frame_key = (video_key, sec)
 
 if st.session_state.get("frame_key") != frame_key:
 
     st.session_state["frame_key"] = frame_key
-
-    st.session_state.pop(
-        "candidates",
-        None
-    )
-
-    st.session_state.pop(
-        "result",
-        None
-    )
+    st.session_state.pop("candidates", None)
+    st.session_state.pop("result", None)
 
 
 # ==========================================
@@ -655,28 +563,20 @@ if st.button(
             "필요할 수 있습니다."
         ):
 
-            st.session_state[
-                "candidates"
-            ] = detect(
+            st.session_state["candidates"] = detect(
                 frame,
                 confidence
             )
 
-        st.session_state.pop(
-            "result",
-            None
-        )
+        st.session_state.pop("result", None)
 
         st.success(
-            "후보 탐지 완료. "
-            "실제 선수의 팀을 지정하세요."
+            "후보 탐지 완료. 실제 선수의 팀을 지정하세요."
         )
 
     except Exception as e:
 
-        st.error(
-            f"탐지 실패: {e}"
-        )
+        st.error(f"탐지 실패: {e}")
 
 
 # ==========================================
@@ -696,9 +596,7 @@ if (
 
     try:
 
-        df = pd.read_csv(
-            csv_upload
-        )
+        df = pd.read_csv(csv_upload)
 
         if (
             "id" not in df.columns
@@ -706,21 +604,13 @@ if (
         ):
 
             df = df.rename(
-                columns={
-                    "detection_id": "id"
-                }
+                columns={"detection_id": "id"}
             )
 
         df = validate_candidates(df)
 
-        st.session_state[
-            "candidates"
-        ] = df
-
-        st.session_state.pop(
-            "result",
-            None
-        )
+        st.session_state["candidates"] = df
+        st.session_state.pop("result", None)
 
         st.success(
             "CSV를 성공적으로 불러왔습니다."
@@ -736,7 +626,6 @@ if (
 # ==========================================
 
 if "candidates" not in st.session_state:
-
     st.stop()
 
 
@@ -744,8 +633,7 @@ st.subheader("1. 선수 검증")
 
 st.write(
     "심판·관중은 EXCLUDE로 두고, "
-    "실제 선수의 팀을 GSW 또는 NYK로 "
-    "수정하세요."
+    "실제 선수의 팀을 GSW 또는 NYK로 수정하세요."
 )
 
 edited = st.data_editor(
@@ -757,11 +645,7 @@ edited = st.data_editor(
     column_config={
         "team": st.column_config.SelectboxColumn(
             "team",
-            options=[
-                "GSW",
-                "NYK",
-                "EXCLUDE"
-            ],
+            options=["GSW", "NYK", "EXCLUDE"],
             required=True
         )
     }
@@ -774,9 +658,7 @@ edited = st.data_editor(
 
 try:
 
-    edited = validate_candidates(
-        edited
-    )
+    edited = validate_candidates(edited)
 
     ids = edited.loc[
         edited.team == attack_team,
@@ -806,8 +688,7 @@ try:
         if handler is None:
 
             st.error(
-                "공격팀 선수를 한 명 이상 "
-                "지정하세요."
+                "공격팀 선수를 한 명 이상 지정하세요."
             )
 
         else:
@@ -820,9 +701,7 @@ try:
                 radius
             )
 
-            st.session_state[
-                "result"
-            ] = (
+            st.session_state["result"] = (
                 a,
                 d,
                 p,
@@ -832,9 +711,7 @@ try:
 
 except Exception as e:
 
-    st.error(
-        f"데이터 확인: {e}"
-    )
+    st.error(f"데이터 확인: {e}")
 
 
 # ==========================================
@@ -847,9 +724,7 @@ if "result" in st.session_state:
         st.session_state["result"]
     )
 
-    st.subheader(
-        "2. 점수 대시보드"
-    )
+    st.subheader("2. 점수 대시보드")
 
     left, right = st.columns(2)
 
@@ -857,14 +732,10 @@ if "result" in st.session_state:
 
     with left:
 
-        st.markdown(
-            "### 공격 공간 점수"
-        )
+        st.markdown("### 공격 공간 점수")
 
         st.bar_chart(
-            a.set_index(
-                "attacker"
-            )["BHVI_attack"]
+            a.set_index("attacker")["BHVI_attack"]
         )
 
         st.dataframe(
@@ -877,18 +748,11 @@ if "result" in st.session_state:
 
     with right:
 
-        st.markdown(
-            "### 전체·오프볼 수비 점수"
-        )
+        st.markdown("### 전체·오프볼 수비 점수")
 
         st.bar_chart(
-            d.set_index(
-                "defender"
-            )[
-                [
-                    "BHVI_defense",
-                    "BHVI_offball"
-                ]
+            d.set_index("defender")[
+                ["BHVI_defense", "BHVI_offball"]
             ]
         )
 
@@ -902,9 +766,7 @@ if "result" in st.session_state:
     # 18. 경기 화면 시각화
     # ======================================
 
-    st.subheader(
-        "3. 경기 화면 시각화"
-    )
+    st.subheader("3. 경기 화면 시각화")
 
     image = annotate(
         source,
@@ -925,10 +787,7 @@ if "result" in st.session_state:
     # 19. 이미지 다운로드
     # ======================================
 
-    ok, buf = cv2.imencode(
-        ".png",
-        image
-    )
+    ok, buf = cv2.imencode(".png", image)
 
     if ok:
 
@@ -944,21 +803,9 @@ if "result" in st.session_state:
     # ======================================
 
     download_tables = [
-        (
-            "공격 CSV",
-            a,
-            "BHVI_attack.csv"
-        ),
-        (
-            "수비 CSV",
-            d,
-            "BHVI_defense.csv"
-        ),
-        (
-            "선수 간 거리 CSV",
-            p,
-            "BHVI_distances.csv"
-        )
+        ("공격 CSV", a, "BHVI_attack.csv"),
+        ("수비 CSV", d, "BHVI_defense.csv"),
+        ("선수 간 거리 CSV", p, "BHVI_distances.csv")
     ]
 
     for title, table, filename in download_tables:
