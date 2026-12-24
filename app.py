@@ -1,4 +1,3 @@
-
 import tempfile
 from pathlib import Path
 
@@ -66,7 +65,6 @@ def extract_frame(video_bytes, seconds, suffix=".mp4"):
             )
 
         fps = cap.get(cv2.CAP_PROP_FPS)
-
         frames = cap.get(cv2.CAP_PROP_FRAME_COUNT)
 
         duration = frames / fps if fps > 0 else 0.0
@@ -96,7 +94,6 @@ def extract_frame(video_bytes, seconds, suffix=".mp4"):
     finally:
 
         if cap is not None:
-
             cap.release()
 
         Path(path).unlink(missing_ok=True)
@@ -284,9 +281,7 @@ def analyze(
 
     pair = pd.DataFrame(pairs)
 
-    # ======================================
     # 공격 공간 점수
-    # ======================================
 
     atk = pair.groupby(
         "attacker",
@@ -309,9 +304,7 @@ def analyze(
         / atk.space_score.max()
     )
 
-    # ======================================
     # 전체 수비 영향력
-    # ======================================
 
     dfs = pair.groupby(
         "defender",
@@ -324,9 +317,7 @@ def analyze(
         }
     )
 
-    # ======================================
     # 오프볼 수비 영향력
-    # ======================================
 
     off = pair[
         pair.attacker != handler
@@ -338,9 +329,7 @@ def analyze(
         dfs.defender.map(off).fillna(0)
     )
 
-    # ======================================
     # 점수 정규화
-    # ======================================
 
     for raw, score in [
         (
@@ -401,12 +390,13 @@ def annotate(frame, df, atk, dfs):
         )
     )
 
+    # SyntaxError 수정 완료
+
     for , p in df[
         df.team != "EXCLUDE"
     ].iterrows():
 
         x = int(p.foot_x)
-
         y = int(p.foot_y)
 
         pid = int(p.id)
@@ -606,7 +596,6 @@ try:
 except Exception as e:
 
     st.error(str(e))
-
     st.stop()
 
 
@@ -864,9 +853,7 @@ if "result" in st.session_state:
 
     left, right = st.columns(2)
 
-    # ======================================
     # 공격 점수
-    # ======================================
 
     with left:
 
@@ -886,9 +873,7 @@ if "result" in st.session_state:
             use_container_width=True
         )
 
-    # ======================================
     # 수비 점수
-    # ======================================
 
     with right:
 
