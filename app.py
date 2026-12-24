@@ -1,3 +1,4 @@
+
 import tempfile
 from pathlib import Path
 
@@ -65,6 +66,7 @@ def extract_frame(video_bytes, seconds, suffix=".mp4"):
             )
 
         fps = cap.get(cv2.CAP_PROP_FPS)
+
         frames = cap.get(cv2.CAP_PROP_FRAME_COUNT)
 
         duration = frames / fps if fps > 0 else 0.0
@@ -94,6 +96,7 @@ def extract_frame(video_bytes, seconds, suffix=".mp4"):
     finally:
 
         if cap is not None:
+
             cap.release()
 
         Path(path).unlink(missing_ok=True)
@@ -212,8 +215,7 @@ def validate_candidates(df):
     if not data["team"].isin(valid_teams).all():
 
         raise ValueError(
-            "team은 GSW, NYK, EXCLUDE 중 "
-            "하나여야 합니다."
+            "team은 GSW, NYK, EXCLUDE 중 하나여야 합니다."
         )
 
     return data
@@ -399,12 +401,12 @@ def annotate(frame, df, atk, dfs):
         )
     )
 
-    # 기존 코드의 문법 오류 수정
     for , p in df[
         df.team != "EXCLUDE"
     ].iterrows():
 
         x = int(p.foot_x)
+
         y = int(p.foot_y)
 
         pid = int(p.id)
@@ -568,8 +570,6 @@ if upload is None:
 
 video_bytes = upload.getvalue()
 
-# 새로운 영상을 업로드하면 기존 데이터 초기화
-
 video_key = (
     upload.name,
     upload.size,
@@ -606,6 +606,7 @@ try:
 except Exception as e:
 
     st.error(str(e))
+
     st.stop()
 
 
