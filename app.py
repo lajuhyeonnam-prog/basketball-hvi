@@ -14,12 +14,12 @@ import streamlit as st
 # ==================================================
 
 st.set_page_config(
-    page_title="B-HVI AI 8.8.4",
+    page_title="B-HVI AI 8.8.5",
     page_icon="🏀",
     layout="wide"
 )
 
-st.title("🏀 B-HVI AI 8.8.4")
+st.title("🏀 B-HVI AI 8.8.5")
 
 st.caption(
     "AI 기반 농구 공간 분석 | "
@@ -525,7 +525,6 @@ def analyze(
 
     pairs = []
 
-    # 반복문에서 밑줄 사용 제거
     for attacker in attackers.itertuples(
         index=False
     ):
@@ -565,7 +564,6 @@ def analyze(
 
     pair = pd.DataFrame(pairs)
 
-    # 공격 공간 점수
     atk = pair.groupby(
         "attacker",
         as_index=False
@@ -589,7 +587,6 @@ def analyze(
         / maximum
     )
 
-    # 전체 수비 영향력
     dfs = pair.groupby(
         "defender",
         as_index=False
@@ -601,7 +598,6 @@ def analyze(
         }
     )
 
-    # 오프볼 수비 영향력
     offball = pair[
         pair["attacker"] != handler
     ].groupby(
@@ -647,12 +643,27 @@ def analyze(
 
 
 # ==================================================
-# 11. 선수 ID 표시
+# 11. 확대된 선수 ID 표시
 # ==================================================
 
-def draw_candidates(frame, df):
+def draw_candidates(
+    frame,
+    df,
+    label_scale=0.85
+):
 
     image = frame.copy()
+
+    height, width = image.shape[:2]
+
+    font = cv2.FONT_HERSHEY_SIMPLEX
+
+    font_scale = float(label_scale)
+
+    thickness = max(
+        2,
+        int(font_scale * 2.5)
+    )
 
     for player in df.itertuples(
         index=False
@@ -673,37 +684,78 @@ def draw_candidates(frame, df):
 
             color = (0, 220, 80)
 
+        # 기존보다 두꺼운 선수 테두리
         cv2.rectangle(
             image,
             (x1, y1),
             (x2, y2),
             color,
-            2
+            3
         )
 
-        label = (
-            f"ID {pid} "
-            f"{player.confidence:.2f}"
+        label = f"ID {pid}"
+
+        text_size = cv2.getTextSize(
+            label,
+            font,
+            font_scale,
+            thickness
         )
 
+        text_width = text_size[0][0]
+        text_height = text_size[0][1]
+
+        # ID 글자가 화면 밖으로 나가지 않도록 조절
+        tx = max(
+            0,
+            min(
+                x1,
+                max(0, width - text_width - 8)
+            )
+        )
+
+        ty = max(
+            text_height + 10,
+            y1 - 8
+        )
+
+        ty = min(
+            ty,
+            height - 5
+        )
+
+        # ID 뒤에 검은색 배경
+        cv2.rectangle(
+            image,
+            (
+                tx,
+                max(0, ty - text_height - 8)
+            ),
+            (
+                min(width - 1, tx + text_width + 8),
+                min(height - 1, ty + 5)
+            ),
+            (0, 0, 0),
+            -1
+        )
+
+        # 확대된 ID
         cv2.putText(
             image,
             label,
-            (
-                max(0, x1),
-                max(20, y1 - 8)
-            ),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.55,
+            (tx + 3, ty),
+            font,
+            font_scale,
             color,
-            2
+            thickness,
+            cv2.LINE_AA
         )
 
     return image
 
 
 # ==================================================
-# 12. 분석 결과 표시
+# 12. 분석 결과 시각화
 # ==================================================
 
 def draw_analysis(
@@ -742,7 +794,6 @@ def draw_analysis(
         )
     )
 
-    # 수비 범위
     if show_radius:
 
         overlay = image.copy()
@@ -798,7 +849,6 @@ def draw_analysis(
             0
         )
 
-    # 선수별 점수 표시
     for player in df.itertuples(
         index=False
     ):
@@ -970,6 +1020,22 @@ with st.sidebar:
             1280
         ],
         value=960
+    )
+
+    st.divider()
+
+    st.header("🔎 선수 ID 표시 설정")
+
+    label_scale = st.slider(
+        "선수 ID 글자 크기",
+        min_value=0.5,
+        max_value=1.5,
+        value=0.85,
+        step=0.05
+    )
+
+    st.caption(
+        "ID가 작으면 글자 크기를 높여주세요."
     )
 
     st.divider()
@@ -1370,120 +1436,126 @@ if auto_button:
 
 
 # ==================================================
-# 21. 선수 ID 확인 및 팀 수정
+# 21. 확대된 선수 ID 확인 화면
 # ==================================================
 
-left, right = st.columns(
-    [1.4, 1]
+st.divider()
+
+st.header("🔎 선수 ID 확대 확인")
+
+st.caption(
+    "선수 ID를 쉽게 확인할 수 있도록 "
+    "사진을 화면 가로 전체에 표시합니다."
 )
 
-with left:
+preview = draw_candidates(
+    frame,
+    players,
+    label_scale
+)
 
-    st.subheader("📸 선수 ID 확인")
+# 기존 좌우 분할 대신 전체 너비 사용
+st.image(
+    to_rgb(preview),
+    caption="AI 선수 탐지 결과 및 선수 ID",
+    use_container_width=True
+)
 
-    preview = draw_candidates(
-        frame,
-        players
-    )
-
-    st.image(
-        to_rgb(preview),
-        use_container_width=True
-    )
-
-    st.caption(
-        "회색: 제외 후보 | 초록색: 팀 지정 후보"
-    )
-
-
-with right:
-
-    st.subheader("📝 선수 선택 및 수정")
-
-    st.caption(
-        "team 열을 눌러 팀을 지정하세요. "
-        "낮은 신뢰도의 후보도 ID를 보고 "
-        "직접 추가할 수 있습니다."
-    )
-
-    editable = players[
-        [
-            "id",
-            "team",
-            "confidence"
-        ]
-    ].copy()
-
-    edited = st.data_editor(
-        editable,
-        hide_index=True,
-        use_container_width=True,
-        disabled=[
-            "id",
-            "confidence"
-        ],
-        column_config={
-            "id": st.column_config.NumberColumn(
-                "선수 ID"
-            ),
-            "team": st.column_config.SelectboxColumn(
-                "팀",
-                options=[
-                    "EXCLUDE",
-                    team1,
-                    team2
-                ],
-                required=True
-            ),
-            "confidence": st.column_config.NumberColumn(
-                "AI 신뢰도",
-                format="%.3f"
-            )
-        },
-        key=(
-            f"player_editor_"
-            f"{st.session_state['editor_version']}"
-            f"{team1}{team2}"
-        )
-    )
-
-    team_map = dict(
-        zip(
-            edited["id"].astype(int),
-            edited["team"]
-        )
-    )
-
-    players = players.copy()
-
-    players["team"] = (
-        players["id"]
-        .map(team_map)
-        .fillna("EXCLUDE")
-    )
-
-    st.session_state["players"] = (
-        players
-    )
-
-    selected_count = int(
-        (
-            players["team"] != "EXCLUDE"
-        ).sum()
-    )
-
-    st.metric(
-        "선택된 선수",
-        f"{selected_count}명"
-    )
-
-    st.caption(
-        "선수 10명 제한은 적용하지 않았습니다."
-    )
+st.caption(
+    "회색 테두리: 제외 후보 | "
+    "초록색 테두리: 팀 지정 후보"
+)
 
 
 # ==================================================
-# 22. 공격팀 선택
+# 22. 선수 팀 수동 지정
+# ==================================================
+
+st.subheader("📝 선수 선택 및 팀 수정")
+
+st.caption(
+    "위의 큰 사진에서 선수 ID를 확인한 다음 "
+    "아래 표에서 팀을 지정하세요."
+)
+
+editable = players[
+    [
+        "id",
+        "team",
+        "confidence"
+    ]
+].copy()
+
+edited = st.data_editor(
+    editable,
+    hide_index=True,
+    use_container_width=True,
+    disabled=[
+        "id",
+        "confidence"
+    ],
+    column_config={
+        "id": st.column_config.NumberColumn(
+            "선수 ID"
+        ),
+        "team": st.column_config.SelectboxColumn(
+            "팀",
+            options=[
+                "EXCLUDE",
+                team1,
+                team2
+            ],
+            required=True
+        ),
+        "confidence": st.column_config.NumberColumn(
+            "AI 신뢰도",
+            format="%.3f"
+        )
+    },
+    key=(
+        f"player_editor_"
+        f"{st.session_state['editor_version']}"
+        f"{team1}{team2}"
+    )
+)
+
+team_map = dict(
+    zip(
+        edited["id"].astype(int),
+        edited["team"]
+    )
+)
+
+players = players.copy()
+
+players["team"] = (
+    players["id"]
+    .map(team_map)
+    .fillna("EXCLUDE")
+)
+
+st.session_state["players"] = (
+    players
+)
+
+selected_count = int(
+    (
+        players["team"] != "EXCLUDE"
+    ).sum()
+)
+
+st.metric(
+    "선택된 선수",
+    f"{selected_count}명"
+)
+
+st.caption(
+    "선수 10명 제한은 적용하지 않았습니다."
+)
+
+
+# ==================================================
+# 23. 공격팀 선택
 # ==================================================
 
 st.divider()
@@ -1527,7 +1599,7 @@ with handler_col:
 
 
 # ==================================================
-# 23. 분석 실행
+# 24. 분석 실행
 # ==================================================
 
 valid_players = players[
@@ -1571,7 +1643,7 @@ except Exception as error:
 
 
 # ==================================================
-# 24. 분석 이미지
+# 25. 분석 이미지
 # ==================================================
 
 result_image = draw_analysis(
@@ -1587,7 +1659,7 @@ result_image = draw_analysis(
 
 
 # ==================================================
-# 25. 분석 대시보드
+# 26. 분석 대시보드
 # ==================================================
 
 st.divider()
@@ -1680,7 +1752,7 @@ with result_right:
 
 
 # ==================================================
-# 26. 쉬운 결과 해석
+# 27. 쉬운 결과 해석
 # ==================================================
 
 st.divider()
@@ -1728,7 +1800,7 @@ st.warning(
 
 
 # ==================================================
-# 27. 상세 데이터
+# 28. 상세 데이터
 # ==================================================
 
 tab1, tab2, tab3 = st.tabs(
@@ -1765,7 +1837,7 @@ with tab3:
 
 
 # ==================================================
-# 28. 결과 다운로드
+# 29. 결과 다운로드
 # ==================================================
 
 st.divider()
@@ -1810,7 +1882,7 @@ with download3:
 
 
 # ==================================================
-# 29. 분석 안내
+# 30. 분석 안내
 # ==================================================
 
 with st.expander(
@@ -1861,5 +1933,5 @@ with st.expander(
 
 
 st.caption(
-    "B-HVI AI 8.8.4 | Basketball Spatial Analysis"
+    "B-HVI AI 8.8.5 | Basketball Spatial Analysis"
 )
