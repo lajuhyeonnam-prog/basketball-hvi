@@ -14,12 +14,12 @@ import streamlit as st
 # ==========================================
 
 st.set_page_config(
-    page_title="B-HVI AI 8.8.9",
+    page_title="B-HVI AI 8.9.0",
     page_icon="🏀",
     layout="wide"
 )
 
-st.title("🏀 B-HVI AI 8.8.9")
+st.title("🏀 B-HVI AI 8.9.0")
 
 st.caption(
     "농구 AI 공간 분석 | "
@@ -602,25 +602,215 @@ def analyze(
 
 
 # ==========================================
-# 10. 선수 ID 표시
+# 10. ID 겹침 검사
 # ==========================================
 
-def draw_candidates(frame, df):
+def rectangles_overlap(a, b):
 
-    image = frame.copy()
+    ax1, ay1, ax2, ay2 = a
+    bx1, by1, bx2, by2 = b
+
+    return not (
+        ax2 < bx1
+        or bx2 < ax1
+        or ay2 < by1
+        or by2 < ay1
+    )
+
+
+# ==========================================
+# 11. ID 자동 위치 조정
+# ==========================================
+
+def find_label_position(
+    x1,
+    y1,
+    x2,
+    y2,
+    text_width,
+    text_height,
+    image_width,
+    image_height,
+    occupied
+):
+
+    padding = 5
+
+    box_width = text_width + 10
+    box_height = text_height + 10
+
+    center_x = int(
+        (x1 + x2) / 2
+    )
+
+    center_y = int(
+        (y1 + y2) / 2
+    )
+
+    candidates = [
+        (x1, y1 - box_height - padding),
+        (x2 + padding, y1),
+        (x1 - box_width - padding, y1),
+        (x1, y2 + padding),
+        (center_x - box_width // 2, center_y),
+        (center_x - box_width // 2, y1),
+        (center_x - box_width // 2, y2 + padding)
+    ]
+
+    # 주변 위치를 추가로 탐색
+    for distance in [
+        20,
+        40,
+        60,
+        80,
+        100,
+        140,
+        180
+    ]:
+
+        for dx, dy in [
+            (distance, 0),
+            (-distance, 0),
+            (0, distance),
+            (0, -distance),
+            (distance, distance),
+            (-distance, distance),
+            (distance, -distance),
+            (-distance, -distance)
+        ]:
+
+            candidates.append(
+                (
+                    center_x + dx,
+                    center_y + dy
+                )
+            )
+
+    for px, py in candidates:
+
+        px = int(px)
+        py = int(py)
+
+        if px < 0 or py < 0:
+            continue
+
+        if px + box_width >= image_width:
+            continue
+
+        if py + box_height >= image_height:
+            continue
+
+        rectangle = (
+            px,
+            py,
+            px + box_width,
+            py + box_height
+        )
+
+        collision = False
+
+        for used in occupied:
+
+            if rectangles_overlap(
+                rectangle,
+                used
+            ):
+
+                collision = True
+                break
+
+        if not collision:
+
+            occupied.append(rectangle)
+
+            return px, py
+
+    # 주변에 빈자리가 없으면
+    # 이미지 전체에서 빈 공간 탐색
+    for py in range(
+        0,
+        max(1, image_height - box_height),
+        12
+    ):
+
+        for px in range(
+            0,
+            max(1, image_width - box_width),
+            12
+        ):
+
+            rectangle = (
+                px,
+                py,
+                px + box_width,
+                py + box_height
+            )
+
+            collision = False
+
+            for used in occupied:
+
+                if rectangles_overlap(
+                    rectangle,
+                    used
+                ):
+
+                    collision = True
+                    break
+
+            if not collision:
+
+                occupied.append(rectangle)
+
+                return px, py
+
+    # 화면에 빈 공간이 전혀 없을 때
+    return (
+        max(
+            0,
+            min(x1, image_width - box_width)
+        ),
+        max(
+            0,
+            min(y1, image_height - box_height)
+        )
+    )
+
+
+# ==========================================
+# 12. 선수 ID 표시
+# 겹침 방지 + 세로 확대
+# ==========================================
+
+def draw_candidates(
+    frame,
+    df,
+    vertical_scale=1.30
+):
+
+    # 표시용 이미지만 세로 확대
+    image = cv2.resize(
+        frame,
+        None,
+        fx=1.0,
+        fy=vertical_scale,
+        interpolation=cv2.INTER_LINEAR
+    )
 
     height, width = image.shape[:2]
 
+    occupied = []
+
+    # 먼저 선수 테두리 표시
     for player in df.itertuples(
         index=False
     ):
 
-        pid = int(player.id)
-
         x1 = int(player.x1)
-        y1 = int(player.y1)
+        y1 = int(player.y1 * vertical_scale)
+
         x2 = int(player.x2)
-        y2 = int(player.y2)
+        y2 = int(player.y2 * vertical_scale)
 
         if player.selected:
 
@@ -636,7 +826,6 @@ def draw_candidates(frame, df):
 
             color = (0, 0, 255)
 
-        # 얇은 테두리 유지
         cv2.rectangle(
             image,
             (x1, y1),
@@ -644,6 +833,33 @@ def draw_candidates(frame, df):
             color,
             1
         )
+
+    # 이후 ID 번호를 겹치지 않게 표시
+    for player in df.itertuples(
+        index=False
+    ):
+
+        pid = int(player.id)
+
+        x1 = int(player.x1)
+        y1 = int(player.y1 * vertical_scale)
+
+        x2 = int(player.x2)
+        y2 = int(player.y2 * vertical_scale)
+
+        if player.selected:
+
+            if player.team == "EXCLUDE":
+
+                color = (0, 255, 255)
+
+            else:
+
+                color = (0, 255, 0)
+
+        else:
+
+            color = (0, 0, 255)
 
         label = f"ID {pid}"
 
@@ -662,42 +878,70 @@ def draw_candidates(frame, df):
         text_width = size[0][0]
         text_height = size[0][1]
 
-        tx = max(
-            0,
-            min(
-                x1,
-                max(0, width - text_width - 8)
-            )
+        px, py = find_label_position(
+            x1,
+            y1,
+            x2,
+            y2,
+            text_width,
+            text_height,
+            width,
+            height,
+            occupied
         )
 
-        ty = max(
-            text_height + 8,
-            y1 - 6
+        box_width = text_width + 10
+        box_height = text_height + 10
+
+        # 선수 위치와 ID 연결
+        center_x = int(
+            (x1 + x2) / 2
         )
 
-        ty = min(
-            ty,
-            height - 5
+        center_y = int(
+            (y1 + y2) / 2
         )
 
+        label_center_x = (
+            px + box_width // 2
+        )
+
+        label_center_y = (
+            py + box_height // 2
+        )
+
+        cv2.line(
+            image,
+            (center_x, center_y),
+            (
+                label_center_x,
+                label_center_y
+            ),
+            color,
+            1,
+            cv2.LINE_AA
+        )
+
+        # 검은색 ID 배경
         cv2.rectangle(
             image,
+            (px, py),
             (
-                tx,
-                max(0, ty - text_height - 5)
-            ),
-            (
-                min(width - 1, tx + text_width + 6),
-                min(height - 1, ty + 4)
+                min(width - 1, px + box_width),
+                min(height - 1, py + box_height)
             ),
             (0, 0, 0),
             -1
         )
 
+        # ID 글자
         cv2.putText(
             image,
             label,
-            (tx + 2, ty),
+            (
+                px + 5,
+                py + text_height + 3
+            ),
             font,
             font_scale,
             color,
@@ -709,7 +953,7 @@ def draw_candidates(frame, df):
 
 
 # ==========================================
-# 11. 분석 결과 시각화
+# 13. 분석 결과 시각화
 # ==========================================
 
 def draw_analysis(
@@ -909,7 +1153,7 @@ def draw_analysis(
 
 
 # ==========================================
-# 12. 이미지 변환
+# 14. 이미지 변환
 # ==========================================
 
 def to_rgb(image):
@@ -937,7 +1181,7 @@ def to_png(image):
 
 
 # ==========================================
-# 13. 사이드바
+# 15. 사이드바
 # ==========================================
 
 with st.sidebar:
@@ -1055,6 +1299,23 @@ with st.sidebar:
 
     st.divider()
 
+    st.header("🔎 ID 화면 설정")
+
+    vertical_scale = st.slider(
+        "선수 ID 사진 세로 확대",
+        min_value=1.0,
+        max_value=1.6,
+        value=1.3,
+        step=0.1
+    )
+
+    st.caption(
+        "1.0은 원본 비율, 1.3은 세로 30% 확대입니다. "
+        "이 설정은 표시 화면에만 적용됩니다."
+    )
+
+    st.divider()
+
     st.header("📏 공간 분석 설정")
 
     scale = st.number_input(
@@ -1081,7 +1342,7 @@ with st.sidebar:
 
 
 # ==========================================
-# 14. 영상 업로드
+# 16. 영상 업로드
 # ==========================================
 
 uploaded = st.file_uploader(
@@ -1131,7 +1392,7 @@ if duration <= 0:
 
 
 # ==========================================
-# 15. 영상 재생 및 시간 선택
+# 17. 영상 재생 및 시간 선택
 # ==========================================
 
 video_col, time_col = st.columns(
@@ -1170,7 +1431,7 @@ with time_col:
 
 
 # ==========================================
-# 16. 프레임 추출
+# 18. 프레임 추출
 # ==========================================
 
 try:
@@ -1189,7 +1450,7 @@ except Exception as error:
 
 
 # ==========================================
-# 17. 팀 이름 설정
+# 19. 팀 이름 설정
 # ==========================================
 
 frame_key = (
@@ -1287,7 +1548,7 @@ if team1 == team2:
 
 
 # ==========================================
-# 18. AI 탐지 실행
+# 20. AI 탐지 실행
 # ==========================================
 
 detect_key = (
@@ -1378,7 +1639,7 @@ if players.empty:
 
 
 # ==========================================
-# 19. 유니폼 자동 팀 분류
+# 21. 유니폼 자동 팀 분류
 # ==========================================
 
 st.subheader("👕 유니폼 기반 팀 분류")
@@ -1453,8 +1714,7 @@ if auto_button:
 
 
 # ==========================================
-# 20. 선수 ID 확인 + 팀 지정
-# 한 화면에 나란히 표시
+# 22. ID 확인 + 선수 선택
 # ==========================================
 
 st.divider()
@@ -1466,7 +1726,6 @@ st.caption(
     "오른쪽 표에서 바로 선택하세요."
 )
 
-# 왼쪽 사진 / 오른쪽 선택표
 view_col, edit_col = st.columns(
     [1.8, 1],
     gap="medium"
@@ -1474,7 +1733,7 @@ view_col, edit_col = st.columns(
 
 
 # ------------------------------------------
-# 왼쪽: 선수 ID 확인
+# 왼쪽: 확대된 선수 ID 사진
 # ------------------------------------------
 
 with view_col:
@@ -1483,7 +1742,8 @@ with view_col:
 
     preview = draw_candidates(
         frame,
-        players
+        players,
+        vertical_scale
     )
 
     st.image(
@@ -1495,6 +1755,11 @@ with view_col:
         "🟨 노랑: AI 추천 | "
         "🟩 초록: 팀 지정 | "
         "🟥 빨강: 제외"
+    )
+
+    st.caption(
+        "ID 번호가 선수 위치에서 떨어져 있으면 "
+        "같은 색상의 연결선을 따라 확인하세요."
     )
 
 
@@ -1519,7 +1784,7 @@ with edit_col:
         editable,
         hide_index=True,
         use_container_width=True,
-        height=500,
+        height=550,
         disabled=[
             "id",
             "confidence"
@@ -1621,7 +1886,7 @@ with edit_col:
 
 
 # ==========================================
-# 21. 공격팀 선택
+# 23. 공격팀 선택
 # ==========================================
 
 st.divider()
@@ -1683,7 +1948,7 @@ if defenders.empty:
 
 
 # ==========================================
-# 22. B-HVI 분석
+# 24. B-HVI 분석
 # ==========================================
 
 try:
@@ -1710,7 +1975,7 @@ except Exception as error:
 
 
 # ==========================================
-# 23. 분석 이미지
+# 25. 분석 이미지
 # ==========================================
 
 result_image = draw_analysis(
@@ -1726,7 +1991,7 @@ result_image = draw_analysis(
 
 
 # ==========================================
-# 24. 분석 대시보드
+# 26. 분석 대시보드
 # ==========================================
 
 st.divider()
@@ -1819,7 +2084,7 @@ with result_right:
 
 
 # ==========================================
-# 25. 쉬운 결과 해석
+# 27. 쉬운 결과 해석
 # ==========================================
 
 st.divider()
@@ -1866,7 +2131,7 @@ st.warning(
 
 
 # ==========================================
-# 26. 상세 데이터
+# 28. 상세 데이터
 # ==========================================
 
 tab1, tab2, tab3 = st.tabs(
@@ -1903,7 +2168,7 @@ with tab3:
 
 
 # ==========================================
-# 27. 결과 다운로드
+# 29. 결과 다운로드
 # ==========================================
 
 st.divider()
@@ -1948,7 +2213,7 @@ with download3:
 
 
 # ==========================================
-# 28. 분석 안내
+# 30. 분석 안내
 # ==========================================
 
 with st.expander(
@@ -2012,5 +2277,5 @@ with st.expander(
 
 
 st.caption(
-    "B-HVI AI 8.8.9 | Basketball Spatial Analysis"
+    "B-HVI AI 8.9.0 | Basketball Spatial Analysis"
 )
