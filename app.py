@@ -14,12 +14,12 @@ import streamlit as st
 # ==========================================
 
 st.set_page_config(
-    page_title="B-HVI AI 8.8.8",
+    page_title="B-HVI AI 8.8.9",
     page_icon="🏀",
     layout="wide"
 )
 
-st.title("🏀 B-HVI AI 8.8.8")
+st.title("🏀 B-HVI AI 8.8.9")
 
 st.caption(
     "농구 AI 공간 분석 | "
@@ -157,10 +157,7 @@ def video_frame(data, seconds):
 
 def duration_of(data):
 
-    result = video_frame(
-        data,
-        0
-    )
+    result = video_frame(data, 0)
 
     return result[1]
 
@@ -606,7 +603,6 @@ def analyze(
 
 # ==========================================
 # 10. 선수 ID 표시
-# 테두리 두께 1px
 # ==========================================
 
 def draw_candidates(frame, df):
@@ -630,20 +626,17 @@ def draw_candidates(frame, df):
 
             if player.team == "EXCLUDE":
 
-                # AI 추천 후보: 노란색
                 color = (0, 255, 255)
 
             else:
 
-                # 팀 지정 완료: 초록색
                 color = (0, 255, 0)
 
         else:
 
-            # 제외된 후보: 빨간색
             color = (0, 0, 255)
 
-        # 테두리를 1px로 변경
+        # 얇은 테두리 유지
         cv2.rectangle(
             image,
             (x1, y1),
@@ -687,7 +680,6 @@ def draw_candidates(frame, df):
             height - 5
         )
 
-        # 검은 배경
         cv2.rectangle(
             image,
             (
@@ -1030,11 +1022,6 @@ with st.sidebar:
         step=0.05
     )
 
-    st.caption(
-        "신뢰도가 높은 사람 후보를 자동 선택합니다. "
-        "농구 선수 여부를 확정하는 기능은 아닙니다."
-    )
-
     image_size = st.select_slider(
         "분석 해상도",
         options=[
@@ -1046,7 +1033,6 @@ with st.sidebar:
         value=960
     )
 
-    # 정밀 탐지 모드
     precision_mode = st.checkbox(
         "🎯 정밀 탐지 모드",
         value=False
@@ -1057,8 +1043,7 @@ with st.sidebar:
         st.info(
             "정밀 탐지 모드가 켜졌습니다.\n\n"
             "1280 해상도로 분석합니다.\n\n"
-            "작거나 멀리 있는 선수 탐지를 "
-            "개선하도록 시도하지만 "
+            "작은 선수 탐지를 개선할 수 있지만 "
             "실행 시간이 늘어날 수 있습니다."
         )
 
@@ -1468,149 +1453,175 @@ if auto_button:
 
 
 # ==========================================
-# 20. 선수 ID 확인
+# 20. 선수 ID 확인 + 팀 지정
+# 한 화면에 나란히 표시
 # ==========================================
 
 st.divider()
 
-st.header("🔎 선수 ID 확인 및 선택")
+st.header("🔎 선수 ID 확인 및 팀 지정")
 
 st.caption(
-    "🟨 노란색: AI 추천 후보 | "
-    "🟩 초록색: 팀 지정 완료 | "
-    "🟥 빨간색: 선택 제외"
+    "왼쪽 사진에서 ID를 확인하고 "
+    "오른쪽 표에서 바로 선택하세요."
 )
 
-preview = draw_candidates(
-    frame,
-    players
-)
-
-st.image(
-    to_rgb(preview),
-    caption="선수 ID 및 AI 탐지 후보",
-    use_container_width=True
+# 왼쪽 사진 / 오른쪽 선택표
+view_col, edit_col = st.columns(
+    [1.8, 1],
+    gap="medium"
 )
 
 
-# ==========================================
-# 21. 선수 선택 및 팀 지정
-# ==========================================
+# ------------------------------------------
+# 왼쪽: 선수 ID 확인
+# ------------------------------------------
 
-st.subheader("📝 선수 선택 및 팀 지정")
+with view_col:
 
-st.caption(
-    "선수 ID를 확인한 뒤 선택 체크박스와 "
-    "팀 이름을 수정하세요."
-)
+    st.subheader("📸 선수 ID 확인")
 
-editable = players[
-    [
-        "id",
-        "selected",
-        "team",
-        "confidence"
-    ]
-].copy()
+    preview = draw_candidates(
+        frame,
+        players
+    )
 
-edited = st.data_editor(
-    editable,
-    hide_index=True,
-    use_container_width=True,
-    disabled=[
-        "id",
-        "confidence"
-    ],
-    column_config={
-        "id": st.column_config.NumberColumn(
-            "선수 ID"
-        ),
-        "selected": st.column_config.CheckboxColumn(
-            "선택"
-        ),
-        "team": st.column_config.SelectboxColumn(
-            "팀",
-            options=[
-                "EXCLUDE",
-                team1,
-                team2
-            ],
-            required=True
-        ),
-        "confidence": st.column_config.NumberColumn(
-            "AI 신뢰도",
-            format="%.3f"
+    st.image(
+        to_rgb(preview),
+        use_container_width=True
+    )
+
+    st.caption(
+        "🟨 노랑: AI 추천 | "
+        "🟩 초록: 팀 지정 | "
+        "🟥 빨강: 제외"
+    )
+
+
+# ------------------------------------------
+# 오른쪽: 선수 선택 및 팀 지정
+# ------------------------------------------
+
+with edit_col:
+
+    st.subheader("📝 선수 선택 및 팀 지정")
+
+    editable = players[
+        [
+            "id",
+            "selected",
+            "team",
+            "confidence"
+        ]
+    ].copy()
+
+    edited = st.data_editor(
+        editable,
+        hide_index=True,
+        use_container_width=True,
+        height=500,
+        disabled=[
+            "id",
+            "confidence"
+        ],
+        column_config={
+            "id": st.column_config.NumberColumn(
+                "ID",
+                width="small"
+            ),
+            "selected": st.column_config.CheckboxColumn(
+                "선택",
+                width="small"
+            ),
+            "team": st.column_config.SelectboxColumn(
+                "팀",
+                options=[
+                    "EXCLUDE",
+                    team1,
+                    team2
+                ],
+                required=True,
+                width="medium"
+            ),
+            "confidence": st.column_config.NumberColumn(
+                "신뢰도",
+                format="%.2f",
+                width="small"
+            )
+        },
+        key=(
+            f"player_editor_"
+            f"{st.session_state['editor_version']}"
+            f"{team1}{team2}"
         )
-    },
-    key=(
-        f"player_editor_"
-        f"{st.session_state['editor_version']}"
-        f"{team1}{team2}"
-    )
-)
-
-selection_map = dict(
-    zip(
-        edited["id"].astype(int),
-        edited["selected"]
-    )
-)
-
-team_map = dict(
-    zip(
-        edited["id"].astype(int),
-        edited["team"]
-    )
-)
-
-players = players.copy()
-
-players["selected"] = (
-    players["id"]
-    .map(selection_map)
-    .fillna(False)
-    .astype(bool)
-)
-
-players["team"] = (
-    players["id"]
-    .map(team_map)
-    .fillna("EXCLUDE")
-)
-
-st.session_state["players"] = players
-
-
-selected_count = int(
-    players["selected"].sum()
-)
-
-assigned_count = int(
-    (
-        players["selected"]
-        & (players["team"] != "EXCLUDE")
-    ).sum()
-)
-
-metric_col1, metric_col2 = st.columns(2)
-
-with metric_col1:
-
-    st.metric(
-        "선택된 후보",
-        f"{selected_count}명"
     )
 
-with metric_col2:
+    selection_map = dict(
+        zip(
+            edited["id"].astype(int),
+            edited["selected"]
+        )
+    )
 
-    st.metric(
-        "팀 지정 완료",
-        f"{assigned_count}명"
+    team_map = dict(
+        zip(
+            edited["id"].astype(int),
+            edited["team"]
+        )
+    )
+
+    players = players.copy()
+
+    players["selected"] = (
+        players["id"]
+        .map(selection_map)
+        .fillna(False)
+        .astype(bool)
+    )
+
+    players["team"] = (
+        players["id"]
+        .map(team_map)
+        .fillna("EXCLUDE")
+    )
+
+    st.session_state["players"] = players
+
+    selected_count = int(
+        players["selected"].sum()
+    )
+
+    assigned_count = int(
+        (
+            players["selected"]
+            & (players["team"] != "EXCLUDE")
+        ).sum()
+    )
+
+    metric1, metric2 = st.columns(2)
+
+    with metric1:
+
+        st.metric(
+            "선택 후보",
+            selected_count
+        )
+
+    with metric2:
+
+        st.metric(
+            "팀 지정",
+            assigned_count
+        )
+
+    st.caption(
+        "표 안에서 스크롤하면 "
+        "사진을 보면서 다른 선수도 선택할 수 있습니다."
     )
 
 
 # ==========================================
-# 22. 공격팀 선택
+# 21. 공격팀 선택
 # ==========================================
 
 st.divider()
@@ -1672,7 +1683,7 @@ if defenders.empty:
 
 
 # ==========================================
-# 23. B-HVI 분석
+# 22. B-HVI 분석
 # ==========================================
 
 try:
@@ -1699,7 +1710,7 @@ except Exception as error:
 
 
 # ==========================================
-# 24. 분석 이미지
+# 23. 분석 이미지
 # ==========================================
 
 result_image = draw_analysis(
@@ -1715,7 +1726,7 @@ result_image = draw_analysis(
 
 
 # ==========================================
-# 25. 분석 대시보드
+# 24. 분석 대시보드
 # ==========================================
 
 st.divider()
@@ -1808,7 +1819,7 @@ with result_right:
 
 
 # ==========================================
-# 26. 쉬운 결과 해석
+# 25. 쉬운 결과 해석
 # ==========================================
 
 st.divider()
@@ -1855,7 +1866,7 @@ st.warning(
 
 
 # ==========================================
-# 27. 상세 데이터
+# 26. 상세 데이터
 # ==========================================
 
 tab1, tab2, tab3 = st.tabs(
@@ -1892,7 +1903,7 @@ with tab3:
 
 
 # ==========================================
-# 28. 결과 다운로드
+# 27. 결과 다운로드
 # ==========================================
 
 st.divider()
@@ -1937,7 +1948,7 @@ with download3:
 
 
 # ==========================================
-# 29. 분석 안내
+# 28. 분석 안내
 # ==========================================
 
 with st.expander(
@@ -2001,5 +2012,5 @@ with st.expander(
 
 
 st.caption(
-    "B-HVI AI 8.8.8 | Basketball Spatial Analysis"
+    "B-HVI AI 8.8.9 | Basketball Spatial Analysis"
 )
