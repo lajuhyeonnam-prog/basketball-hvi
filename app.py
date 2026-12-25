@@ -9,34 +9,33 @@ import pandas as pd
 import streamlit as st
 
 
-# ==================================================
+# ==========================================
 # 1. 기본 설정
-# ==================================================
+# ==========================================
 
 st.set_page_config(
-    page_title="B-HVI AI 8.8.6",
+    page_title="B-HVI AI 8.8.7",
     page_icon="🏀",
     layout="wide"
 )
 
-st.title("🏀 B-HVI AI 8.8.6")
+st.title("🏀 B-HVI AI 8.8.7")
 
 st.caption(
-    "AI 기반 농구 공간 분석 | "
-    "공격 개방도 · 수비 영향력 · 오프볼 수비"
+    "농구 AI 공간 분석 | "
+    "선수 ID · 공격 개방도 · 수비 영향력"
 )
 
 st.info(
-    "본 프로그램은 교육 및 탐구용 실험 모델입니다. "
-    "점수는 단일 장면의 상대적인 선수 위치를 "
-    "바탕으로 계산하며 실제 경기력이나 "
-    "코트 면적을 의미하지 않습니다."
+    "교육 및 탐구용 실험 모델입니다. "
+    "실제 경기력이나 정확한 코트 면적을 "
+    "측정하는 프로그램은 아닙니다."
 )
 
 
-# ==================================================
-# 2. NBA 팀 목록
-# ==================================================
+# ==========================================
+# 2. NBA 팀 정보
+# ==========================================
 
 NBA_TEAMS = {
     "ATL": "Atlanta Hawks",
@@ -72,9 +71,9 @@ NBA_TEAMS = {
 }
 
 
-# ==================================================
+# ==========================================
 # 3. YOLO 모델
-# ==================================================
+# ==========================================
 
 @st.cache_resource(show_spinner=False)
 def load_model(model_name):
@@ -84,9 +83,9 @@ def load_model(model_name):
     return YOLO(model_name)
 
 
-# ==================================================
-# 4. 영상 프레임 추출
-# ==================================================
+# ==========================================
+# 4. 영상 처리
+# ==========================================
 
 def video_frame(data, seconds):
 
@@ -107,8 +106,7 @@ def video_frame(data, seconds):
         if not cap.isOpened():
 
             raise ValueError(
-                "영상을 열 수 없습니다. "
-                "MP4/H.264 형식을 확인하세요."
+                "영상을 열 수 없습니다."
             )
 
         fps = cap.get(
@@ -119,13 +117,11 @@ def video_frame(data, seconds):
             cv2.CAP_PROP_FRAME_COUNT
         )
 
-        if fps > 0:
-
-            duration = frame_count / fps
-
-        else:
-
-            duration = 0.0
+        duration = (
+            frame_count / fps
+            if fps > 0
+            else 0.0
+        )
 
         if duration > 0:
 
@@ -144,8 +140,7 @@ def video_frame(data, seconds):
         if not success:
 
             raise ValueError(
-                "선택한 시간의 프레임을 "
-                "읽지 못했습니다."
+                "프레임을 읽지 못했습니다."
             )
 
         return frame, duration
@@ -160,23 +155,16 @@ def video_frame(data, seconds):
         )
 
 
-# ==================================================
-# 5. 영상 길이
-# ==================================================
-
 def duration_of(data):
 
-    result = video_frame(
-        data,
-        0
-    )
+    result = video_frame(data, 0)
 
     return result[1]
 
 
-# ==================================================
-# 6. OCR 팀 이름 인식
-# ==================================================
+# ==========================================
+# 5. OCR 팀 이름 인식
+# ==========================================
 
 def recognize_teams(frame):
 
@@ -229,20 +217,19 @@ def recognize_teams(frame):
         return []
 
 
-# ==================================================
-# 7. AI 선수 탐지
-# ==================================================
+# ==========================================
+# 6. AI 선수 탐지
+# ==========================================
 
 def detect_players(
     frame,
     model_name,
     confidence,
-    image_size
+    image_size,
+    auto_threshold
 ):
 
-    model = load_model(
-        model_name
-    )
+    model = load_model(model_name)
 
     prediction = model.predict(
         source=frame,
@@ -270,9 +257,7 @@ def detect_players(
         .numpy()
     )
 
-    order = np.argsort(
-        -scores
-    )
+    order = np.argsort(-scores)
 
     for pid, index in enumerate(
         order,
@@ -286,12 +271,15 @@ def detect_players(
         x2 = float(box[2])
         y2 = float(box[3])
 
-        score = float(
-            scores[index]
+        score = float(scores[index])
+
+        recommended = (
+            score >= auto_threshold
         )
 
         rows.append({
             "id": pid,
+            "selected": recommended,
             "team": "EXCLUDE",
             "confidence": score,
             "x1": x1,
@@ -305,33 +293,19 @@ def detect_players(
     return pd.DataFrame(rows)
 
 
-# ==================================================
-# 8. 유니폼 색상 추출
-# ==================================================
+# ==========================================
+# 7. 유니폼 색상 추출
+# ==========================================
 
 def uniform_color(frame, row):
 
     height, width = frame.shape[:2]
 
-    x1 = max(
-        0,
-        int(row.x1)
-    )
+    x1 = max(0, int(row.x1))
+    y1 = max(0, int(row.y1))
 
-    y1 = max(
-        0,
-        int(row.y1)
-    )
-
-    x2 = min(
-        width,
-        int(row.x2)
-    )
-
-    y2 = min(
-        height,
-        int(row.y2)
-    )
+    x2 = min(width, int(row.x2))
+    y2 = min(height, int(row.y2))
 
     box_width = x2 - x1
     box_height = y2 - y1
@@ -340,21 +314,11 @@ def uniform_color(frame, row):
 
         return None
 
-    sx1 = x1 + int(
-        box_width * 0.30
-    )
+    sx1 = x1 + int(box_width * 0.30)
+    sx2 = x1 + int(box_width * 0.70)
 
-    sx2 = x1 + int(
-        box_width * 0.70
-    )
-
-    sy1 = y1 + int(
-        box_height * 0.20
-    )
-
-    sy2 = y1 + int(
-        box_height * 0.48
-    )
+    sy1 = y1 + int(box_height * 0.20)
+    sy2 = y1 + int(box_height * 0.48)
 
     crop = frame[
         sy1:sy2,
@@ -370,10 +334,7 @@ def uniform_color(frame, row):
         cv2.COLOR_BGR2LAB
     )
 
-    pixels = lab.reshape(
-        -1,
-        3
-    )
+    pixels = lab.reshape(-1, 3)
 
     return np.median(
         pixels,
@@ -381,9 +342,9 @@ def uniform_color(frame, row):
     )
 
 
-# ==================================================
-# 9. 유니폼 자동 팀 분류
-# ==================================================
+# ==========================================
+# 8. 유니폼 자동 팀 분류
+# ==========================================
 
 def auto_classify(
     frame,
@@ -399,8 +360,7 @@ def auto_classify(
     if seed1 == seed2:
 
         raise ValueError(
-            "두 팀의 대표 선수 ID를 "
-            "다르게 선택하세요."
+            "서로 다른 대표 선수 ID를 선택하세요."
         )
 
     player1 = result[
@@ -434,11 +394,14 @@ def auto_classify(
     if separation < 12:
 
         raise ValueError(
-            "두 대표 선수의 유니폼 색상이 "
+            "대표 선수의 유니폼 색상이 "
             "너무 비슷합니다."
         )
 
     for row in result.itertuples():
+
+        if not row.selected:
+            continue
 
         color = uniform_color(
             frame,
@@ -480,12 +443,17 @@ def auto_classify(
         "team"
     ] = team2
 
+    result.loc[
+        result.id.isin([seed1, seed2]),
+        "selected"
+    ] = True
+
     return result
 
 
-# ==================================================
-# 10. B-HVI 점수 계산
-# ==================================================
+# ==========================================
+# 9. B-HVI 분석
+# ==========================================
 
 def analyze(
     df,
@@ -496,7 +464,8 @@ def analyze(
 ):
 
     valid = df[
-        df.team != "EXCLUDE"
+        (df.selected)
+        & (df.team != "EXCLUDE")
     ].copy()
 
     attackers = valid[
@@ -517,8 +486,7 @@ def analyze(
     if handler not in attackers.id.values:
 
         raise ValueError(
-            "공 소유 선수는 "
-            "공격팀 선수여야 합니다."
+            "공 소유 선수는 공격팀 선수여야 합니다."
         )
 
     pairs = []
@@ -542,10 +510,7 @@ def analyze(
             )
 
             distance = float(
-                np.hypot(
-                    dx,
-                    dy
-                ) * scale
+                np.hypot(dx, dy) * scale
             )
 
             influence = (
@@ -577,12 +542,10 @@ def analyze(
         1 / (1 + atk["pressure"])
     )
 
-    maximum = atk["space_score"].max()
-
     atk["BHVI_attack"] = (
         100
         * atk["space_score"]
-        / maximum
+        / atk["space_score"].max()
     )
 
     dfs = pair.groupby(
@@ -624,9 +587,7 @@ def analyze(
         if maximum > 0:
 
             dfs[score] = (
-                100
-                * dfs[raw]
-                / maximum
+                100 * dfs[raw] / maximum
             )
 
         else:
@@ -640,10 +601,9 @@ def analyze(
     )
 
 
-# ==================================================
-# 11. 선수 ID 표시
-# 이전 버전 크기로 복구
-# ==================================================
+# ==========================================
+# 10. 선수 ID 표시
+# ==========================================
 
 def draw_candidates(frame, df):
 
@@ -662,15 +622,25 @@ def draw_candidates(frame, df):
         x2 = int(player.x2)
         y2 = int(player.y2)
 
-        if player.team == "EXCLUDE":
+        # 선택 상태에 따른 색상
+        if player.selected:
 
-            color = (130, 130, 130)
+            if player.team == "EXCLUDE":
+
+                # AI 추천 선수
+                color = (0, 255, 255)
+
+            else:
+
+                # 팀 지정 완료
+                color = (0, 255, 0)
 
         else:
 
-            color = (0, 220, 80)
+            # 제외된 후보
+            color = (0, 0, 255)
 
-        # 기존 테두리 두께로 복구
+        # 선수 테두리
         cv2.rectangle(
             image,
             (x1, y1),
@@ -679,31 +649,74 @@ def draw_candidates(frame, df):
             2
         )
 
-        # 기존 ID 글자 크기로 복구
-        label = (
-            f"ID {pid} "
-            f"{player.confidence:.2f}"
+        label = f"ID {pid}"
+
+        font = cv2.FONT_HERSHEY_SIMPLEX
+
+        font_scale = 0.55
+        thickness = 2
+
+        size = cv2.getTextSize(
+            label,
+            font,
+            font_scale,
+            thickness
         )
 
+        text_width = size[0][0]
+        text_height = size[0][1]
+
+        tx = max(
+            0,
+            min(
+                x1,
+                max(0, width - text_width - 8)
+            )
+        )
+
+        ty = max(
+            text_height + 8,
+            y1 - 6
+        )
+
+        ty = min(
+            ty,
+            height - 5
+        )
+
+        # 검은 배경
+        cv2.rectangle(
+            image,
+            (
+                tx,
+                max(0, ty - text_height - 5)
+            ),
+            (
+                min(width - 1, tx + text_width + 6),
+                min(height - 1, ty + 4)
+            ),
+            (0, 0, 0),
+            -1
+        )
+
+        # 밝은 ID 번호
         cv2.putText(
             image,
             label,
-            (
-                max(0, x1),
-                max(20, y1 - 8)
-            ),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.55,
+            (tx + 2, ty),
+            font,
+            font_scale,
             color,
-            2
+            thickness,
+            cv2.LINE_AA
         )
 
     return image
 
 
-# ==================================================
-# 12. 분석 결과 시각화
-# ==================================================
+# ==========================================
+# 11. 분석 결과 시각화
+# ==========================================
 
 def draw_analysis(
     frame,
@@ -799,9 +812,6 @@ def draw_analysis(
     for player in df.itertuples(
         index=False
     ):
-
-        if player.team == "EXCLUDE":
-            continue
 
         pid = int(player.id)
 
@@ -904,9 +914,9 @@ def draw_analysis(
     return image
 
 
-# ==================================================
-# 13. 이미지 변환
-# ==================================================
+# ==========================================
+# 12. 이미지 변환
+# ==========================================
 
 def to_rgb(image):
 
@@ -932,9 +942,9 @@ def to_png(image):
     return buffer.tobytes()
 
 
-# ==================================================
-# 14. 사이드바
-# ==================================================
+# ==========================================
+# 13. 사이드바
+# ==========================================
 
 with st.sidebar:
 
@@ -950,76 +960,54 @@ with st.sidebar:
         index=1
     )
 
-    # 모델별 설명
     if model_name == "yolo11n.pt":
 
         st.info(
-            "⚡ YOLO11n | 빠른 분석\n\n"
-            "가장 가벼운 모델입니다.\n\n"
-            "✅ 빠른 테스트에 추천\n\n"
-            "✅ 실행 부담이 적음\n\n"
-            "⚠️ 작거나 멀리 있는 선수를 "
-            "놓칠 가능성이 상대적으로 높습니다."
+            "⚡ YOLO11n\n\n"
+            "빠른 테스트에 적합합니다.\n\n"
+            "실행 부담이 가장 적지만 "
+            "작은 선수를 놓칠 수 있습니다."
         )
 
     elif model_name == "yolo11s.pt":
 
         st.success(
-            "⭐ YOLO11s | 균형형 모델\n\n"
-            "속도와 탐지 정확도의 균형이 좋습니다.\n\n"
-            "✅ 일반적인 NBA 영상 분석 추천\n\n"
-            "✅ 선수 탐지와 실행 속도의 균형\n\n"
-            "✅ 기본 추천 모델"
+            "⭐ YOLO11s\n\n"
+            "속도와 정확도의 균형이 좋습니다.\n\n"
+            "일반적인 NBA 영상 분석에 추천합니다."
         )
 
-    elif model_name == "yolo11m.pt":
+    else:
 
         st.warning(
-            "🎯 YOLO11m | 정확도 우선\n\n"
-            "더 큰 모델입니다.\n\n"
-            "✅ 작은 선수나 누락 후보를 "
-            "더 찾고 싶을 때 추천\n\n"
-            "✅ 정확도 개선을 기대할 수 있음\n\n"
-            "⚠️ 분석 속도가 느려지고 "
-            "메모리 사용량이 증가할 수 있습니다."
+            "🎯 YOLO11m\n\n"
+            "정확도를 우선하는 모델입니다.\n\n"
+            "더 많은 메모리와 실행 시간이 "
+            "필요할 수 있습니다."
         )
 
-    with st.expander(
-        "🤖 YOLO 모델 비교표"
-    ):
-
-        model_table = pd.DataFrame({
-            "모델": [
-                "YOLO11n",
-                "YOLO11s",
-                "YOLO11m"
-            ],
-            "속도": [
-                "빠름",
-                "보통",
-                "느림"
-            ],
-            "정확도 경향": [
-                "상대적으로 낮음",
-                "균형형",
-                "상대적으로 높음"
-            ],
-            "추천": [
-                "빠른 테스트",
-                "일반 경기 분석",
-                "정확도 우선"
-            ]
-        })
+    with st.expander("🤖 모델 비교"):
 
         st.dataframe(
-            model_table,
-            use_container_width=True,
-            hide_index=True
-        )
-
-        st.caption(
-            "실제 속도와 탐지 결과는 "
-            "실행 환경과 영상에 따라 달라집니다."
+            pd.DataFrame({
+                "모델": [
+                    "YOLO11n",
+                    "YOLO11s",
+                    "YOLO11m"
+                ],
+                "속도": [
+                    "빠름",
+                    "보통",
+                    "느림"
+                ],
+                "추천": [
+                    "빠른 테스트",
+                    "일반 분석",
+                    "정확도 우선"
+                ]
+            }),
+            hide_index=True,
+            use_container_width=True
         )
 
     st.divider()
@@ -1032,6 +1020,20 @@ with st.sidebar:
         step=0.05
     )
 
+    auto_threshold = st.slider(
+        "AI 자동 선택 신뢰도",
+        min_value=0.20,
+        max_value=0.95,
+        value=0.45,
+        step=0.05
+    )
+
+    st.caption(
+        "AI 자동 선택은 사람 탐지 신뢰도를 "
+        "기준으로 합니다. 실제 농구 선수인지 "
+        "확정하는 기능은 아닙니다."
+    )
+
     image_size = st.select_slider(
         "분석 해상도",
         options=[
@@ -1041,13 +1043,6 @@ with st.sidebar:
             1280
         ],
         value=960
-    )
-
-    st.caption(
-        "선수가 많이 누락되면 신뢰도를 "
-        "0.10 정도로 낮추거나 "
-        "분석 해상도를 높여보세요. "
-        "단, 오탐과 실행 부담도 증가할 수 있습니다."
     )
 
     st.divider()
@@ -1077,9 +1072,9 @@ with st.sidebar:
     )
 
 
-# ==================================================
-# 15. 영상 업로드
-# ==================================================
+# ==========================================
+# 14. 영상 업로드
+# ==========================================
 
 uploaded = st.file_uploader(
     "🎬 분석할 농구 영상 업로드",
@@ -1127,9 +1122,9 @@ if duration <= 0:
     st.stop()
 
 
-# ==================================================
-# 16. 영상 재생 및 시간 선택
-# ==================================================
+# ==========================================
+# 15. 영상 재생 및 시간 선택
+# ==========================================
 
 video_col, time_col = st.columns(
     [1.3, 1]
@@ -1166,9 +1161,9 @@ with time_col:
     )
 
 
-# ==================================================
-# 17. 프레임 추출
-# ==================================================
+# ==========================================
+# 16. 프레임 추출
+# ==========================================
 
 try:
 
@@ -1185,9 +1180,9 @@ except Exception as error:
     st.stop()
 
 
-# ==================================================
-# 18. OCR 팀 이름
-# ==================================================
+# ==========================================
+# 17. 팀 이름 설정
+# ==========================================
 
 frame_key = (
     video_hash,
@@ -1283,15 +1278,16 @@ if team1 == team2:
     st.stop()
 
 
-# ==================================================
-# 19. AI 탐지 실행
-# ==================================================
+# ==========================================
+# 18. AI 탐지 실행
+# ==========================================
 
 detect_key = (
     frame_key,
     model_name,
     confidence,
-    image_size
+    image_size,
+    auto_threshold
 )
 
 if st.session_state.get(
@@ -1328,7 +1324,8 @@ if st.button(
                 frame,
                 model_name,
                 confidence,
-                image_size
+                image_size,
+                auto_threshold
             )
 
             st.session_state["players"] = (
@@ -1372,9 +1369,9 @@ if players.empty:
     st.stop()
 
 
-# ==================================================
-# 20. 유니폼 자동 팀 분류
-# ==================================================
+# ==========================================
+# 19. 유니폼 자동 팀 분류
+# ==========================================
 
 st.subheader("👕 유니폼 기반 팀 분류")
 
@@ -1447,18 +1444,18 @@ if auto_button:
         st.warning(str(error))
 
 
-# ==================================================
-# 21. 선수 ID 확인
-# 사진은 크게, 테두리는 원래대로
-# ==================================================
+# ==========================================
+# 20. 선수 ID 확인
+# ==========================================
 
 st.divider()
 
-st.header("🔎 선수 ID 확인")
+st.header("🔎 선수 ID 확인 및 선택")
 
 st.caption(
-    "선수 ID를 쉽게 확인할 수 있도록 "
-    "사진을 화면 가로 전체에 표시합니다."
+    "🟨 노란색: AI 추천 후보 | "
+    "🟩 초록색: 팀 지정 완료 | "
+    "🟥 빨간색: 선택 제외"
 )
 
 preview = draw_candidates(
@@ -1466,33 +1463,28 @@ preview = draw_candidates(
     players
 )
 
-# 전체 너비로 사진 표시
 st.image(
     to_rgb(preview),
-    caption="AI 선수 탐지 결과 및 선수 ID",
+    caption="선수 ID 및 AI 탐지 후보",
     use_container_width=True
 )
 
-st.caption(
-    "회색 테두리: 제외 후보 | "
-    "초록색 테두리: 팀 지정 후보"
-)
 
+# ==========================================
+# 21. 선수 선택 및 팀 지정
+# ==========================================
 
-# ==================================================
-# 22. 선수 팀 수동 지정
-# ==================================================
-
-st.subheader("📝 선수 선택 및 팀 수정")
+st.subheader("📝 선수 선택 및 팀 지정")
 
 st.caption(
-    "위의 큰 사진에서 선수 ID를 확인한 다음 "
-    "아래 표에서 팀을 지정하세요."
+    "선수 ID를 확인한 뒤 선택 체크박스와 "
+    "팀 이름을 수정하세요."
 )
 
 editable = players[
     [
         "id",
+        "selected",
         "team",
         "confidence"
     ]
@@ -1509,6 +1501,9 @@ edited = st.data_editor(
     column_config={
         "id": st.column_config.NumberColumn(
             "선수 ID"
+        ),
+        "selected": st.column_config.CheckboxColumn(
+            "선택"
         ),
         "team": st.column_config.SelectboxColumn(
             "팀",
@@ -1531,6 +1526,13 @@ edited = st.data_editor(
     )
 )
 
+selection_map = dict(
+    zip(
+        edited["id"].astype(int),
+        edited["selected"]
+    )
+)
+
 team_map = dict(
     zip(
         edited["id"].astype(int),
@@ -1540,35 +1542,53 @@ team_map = dict(
 
 players = players.copy()
 
+players["selected"] = (
+    players["id"]
+    .map(selection_map)
+    .fillna(False)
+    .astype(bool)
+)
+
 players["team"] = (
     players["id"]
     .map(team_map)
     .fillna("EXCLUDE")
 )
 
-st.session_state["players"] = (
-    players
-)
+st.session_state["players"] = players
+
 
 selected_count = int(
+    players["selected"].sum()
+)
+
+assigned_count = int(
     (
-        players["team"] != "EXCLUDE"
+        players["selected"]
+        & (players["team"] != "EXCLUDE")
     ).sum()
 )
 
-st.metric(
-    "선택된 선수",
-    f"{selected_count}명"
-)
+metric_col1, metric_col2 = st.columns(2)
 
-st.caption(
-    "선수 10명 제한은 적용하지 않았습니다."
-)
+with metric_col1:
+
+    st.metric(
+        "선택된 후보",
+        f"{selected_count}명"
+    )
+
+with metric_col2:
+
+    st.metric(
+        "팀 지정 완료",
+        f"{assigned_count}명"
+    )
 
 
-# ==================================================
-# 23. 공격팀 선택
-# ==================================================
+# ==========================================
+# 22. 공격팀 선택
+# ==========================================
 
 st.divider()
 
@@ -1588,8 +1608,13 @@ with attack_col:
     )
 
 
-attackers = players[
-    players["team"] == attack_team
+valid_players = players[
+    (players["selected"])
+    & (players["team"] != "EXCLUDE")
+].copy()
+
+attackers = valid_players[
+    valid_players["team"] == attack_team
 ]
 
 with handler_col:
@@ -1610,14 +1635,6 @@ with handler_col:
     )
 
 
-# ==================================================
-# 24. 분석 실행
-# ==================================================
-
-valid_players = players[
-    players["team"] != "EXCLUDE"
-].copy()
-
 defenders = valid_players[
     valid_players["team"] != attack_team
 ]
@@ -1630,6 +1647,10 @@ if defenders.empty:
 
     st.stop()
 
+
+# ==========================================
+# 23. B-HVI 분석
+# ==========================================
 
 try:
 
@@ -1654,9 +1675,9 @@ except Exception as error:
     st.stop()
 
 
-# ==================================================
-# 25. 분석 이미지
-# ==================================================
+# ==========================================
+# 24. 분석 이미지
+# ==========================================
 
 result_image = draw_analysis(
     frame,
@@ -1670,9 +1691,9 @@ result_image = draw_analysis(
 )
 
 
-# ==================================================
-# 26. 분석 대시보드
-# ==================================================
+# ==========================================
+# 25. 분석 대시보드
+# ==========================================
 
 st.divider()
 
@@ -1763,9 +1784,9 @@ with result_right:
     )
 
 
-# ==================================================
-# 27. 쉬운 결과 해석
-# ==================================================
+# ==========================================
+# 26. 쉬운 결과 해석
+# ==========================================
 
 st.divider()
 
@@ -1782,7 +1803,6 @@ best_defender = dfs.loc[
 best_offball = dfs.loc[
     dfs["BHVI_offball"].idxmax()
 ]
-
 
 st.success(
     f"🏀 공격 공간이 가장 많이 열린 선수는 "
@@ -1811,9 +1831,9 @@ st.warning(
 )
 
 
-# ==================================================
-# 28. 상세 데이터
-# ==================================================
+# ==========================================
+# 27. 상세 데이터
+# ==========================================
 
 tab1, tab2, tab3 = st.tabs(
     [
@@ -1848,9 +1868,9 @@ with tab3:
     )
 
 
-# ==================================================
-# 29. 결과 다운로드
-# ==================================================
+# ==========================================
+# 28. 결과 다운로드
+# ==========================================
 
 st.divider()
 
@@ -1893,9 +1913,9 @@ with download3:
     )
 
 
-# ==================================================
-# 30. 분석 안내
-# ==================================================
+# ==========================================
+# 29. 분석 안내
+# ==========================================
 
 with st.expander(
     "📖 B-HVI 분석 방법 및 주의사항"
@@ -1907,31 +1927,37 @@ with st.expander(
 
         YOLO11 모델을 이용하여 사람 후보를 탐지합니다.
 
-        ### 2. 팀 분류
+        ### 2. 선수 선택
+
+        AI 신뢰도가 높은 후보는 자동 선택됩니다.
+
+        낮은 신뢰도 후보도 체크박스로 선택할 수 있습니다.
+
+        ### 3. 팀 분류
 
         대표 선수의 유니폼 색상을 비교하여
         팀을 분류합니다.
 
-        ### 3. 공격 공간 개방도
+        ### 4. 공격 공간 개방도
 
         공격수와 수비수 사이의 상대적 거리를
         기반으로 계산합니다.
 
-        ### 4. 수비 영향력
+        ### 5. 수비 영향력
 
         수비수가 공격수들과 얼마나 가까운지
         상대적으로 계산합니다.
 
-        ### 5. 오프볼 수비
+        ### 6. 오프볼 수비
 
         공 소유 선수를 제외한 공격수들에 대한
         수비 영향력을 계산합니다.
 
-        ### 6. 수비 범위
+        ### 7. 수비 범위
 
         수비 영향 반경을 타원으로 표시합니다.
 
-        ### 7. 모델의 한계
+        ### 8. 모델의 한계
 
         - 단일 프레임 기반 분석
         - 실제 코트 원근 보정 없음
@@ -1945,5 +1971,5 @@ with st.expander(
 
 
 st.caption(
-    "B-HVI AI 8.8.6 | Basketball Spatial Analysis"
+    "B-HVI AI 8.8.7 | Basketball Spatial Analysis"
 )
