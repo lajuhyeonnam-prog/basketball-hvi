@@ -14,12 +14,12 @@ import streamlit as st
 # ==========================================
 
 st.set_page_config(
-    page_title="B-HVI AI 8.8.7",
+    page_title="B-HVI AI 8.8.8",
     page_icon="🏀",
     layout="wide"
 )
 
-st.title("🏀 B-HVI AI 8.8.7")
+st.title("🏀 B-HVI AI 8.8.8")
 
 st.caption(
     "농구 AI 공간 분석 | "
@@ -157,7 +157,10 @@ def video_frame(data, seconds):
 
 def duration_of(data):
 
-    result = video_frame(data, 0)
+    result = video_frame(
+        data,
+        0
+    )
 
     return result[1]
 
@@ -603,6 +606,7 @@ def analyze(
 
 # ==========================================
 # 10. 선수 ID 표시
+# 테두리 두께 1px
 # ==========================================
 
 def draw_candidates(frame, df):
@@ -622,31 +626,30 @@ def draw_candidates(frame, df):
         x2 = int(player.x2)
         y2 = int(player.y2)
 
-        # 선택 상태에 따른 색상
         if player.selected:
 
             if player.team == "EXCLUDE":
 
-                # AI 추천 선수
+                # AI 추천 후보: 노란색
                 color = (0, 255, 255)
 
             else:
 
-                # 팀 지정 완료
+                # 팀 지정 완료: 초록색
                 color = (0, 255, 0)
 
         else:
 
-            # 제외된 후보
+            # 제외된 후보: 빨간색
             color = (0, 0, 255)
 
-        # 선수 테두리
+        # 테두리를 1px로 변경
         cv2.rectangle(
             image,
             (x1, y1),
             (x2, y2),
             color,
-            2
+            1
         )
 
         label = f"ID {pid}"
@@ -654,7 +657,7 @@ def draw_candidates(frame, df):
         font = cv2.FONT_HERSHEY_SIMPLEX
 
         font_scale = 0.55
-        thickness = 2
+        thickness = 1
 
         size = cv2.getTextSize(
             label,
@@ -699,7 +702,6 @@ def draw_candidates(frame, df):
             -1
         )
 
-        # 밝은 ID 번호
         cv2.putText(
             image,
             label,
@@ -1016,7 +1018,7 @@ with st.sidebar:
         "최소 탐지 신뢰도",
         min_value=0.05,
         max_value=0.80,
-        value=0.15,
+        value=0.10,
         step=0.05
     )
 
@@ -1024,14 +1026,13 @@ with st.sidebar:
         "AI 자동 선택 신뢰도",
         min_value=0.20,
         max_value=0.95,
-        value=0.45,
+        value=0.40,
         step=0.05
     )
 
     st.caption(
-        "AI 자동 선택은 사람 탐지 신뢰도를 "
-        "기준으로 합니다. 실제 농구 선수인지 "
-        "확정하는 기능은 아닙니다."
+        "신뢰도가 높은 사람 후보를 자동 선택합니다. "
+        "농구 선수 여부를 확정하는 기능은 아닙니다."
     )
 
     image_size = st.select_slider(
@@ -1044,6 +1045,28 @@ with st.sidebar:
         ],
         value=960
     )
+
+    # 정밀 탐지 모드
+    precision_mode = st.checkbox(
+        "🎯 정밀 탐지 모드",
+        value=False
+    )
+
+    if precision_mode:
+
+        st.info(
+            "정밀 탐지 모드가 켜졌습니다.\n\n"
+            "1280 해상도로 분석합니다.\n\n"
+            "작거나 멀리 있는 선수 탐지를 "
+            "개선하도록 시도하지만 "
+            "실행 시간이 늘어날 수 있습니다."
+        )
+
+        effective_size = 1280
+
+    else:
+
+        effective_size = image_size
 
     st.divider()
 
@@ -1286,7 +1309,7 @@ detect_key = (
     frame_key,
     model_name,
     confidence,
-    image_size,
+    effective_size,
     auto_threshold
 )
 
@@ -1324,7 +1347,7 @@ if st.button(
                 frame,
                 model_name,
                 confidence,
-                image_size,
+                effective_size,
                 auto_threshold
             )
 
@@ -1363,7 +1386,7 @@ if players.empty:
 
     st.warning(
         "탐지된 사람이 없습니다. "
-        "신뢰도를 낮추거나 해상도를 높여보세요."
+        "신뢰도를 낮추거나 정밀 탐지 모드를 켜보세요."
     )
 
     st.stop()
@@ -1933,31 +1956,38 @@ with st.expander(
 
         낮은 신뢰도 후보도 체크박스로 선택할 수 있습니다.
 
-        ### 3. 팀 분류
+        ### 3. 정밀 탐지
+
+        정밀 탐지 모드에서는 1280 해상도를 사용합니다.
+
+        작은 선수 탐지를 개선할 가능성이 있지만
+        실행 시간이 증가할 수 있습니다.
+
+        ### 4. 팀 분류
 
         대표 선수의 유니폼 색상을 비교하여
         팀을 분류합니다.
 
-        ### 4. 공격 공간 개방도
+        ### 5. 공격 공간 개방도
 
         공격수와 수비수 사이의 상대적 거리를
         기반으로 계산합니다.
 
-        ### 5. 수비 영향력
+        ### 6. 수비 영향력
 
         수비수가 공격수들과 얼마나 가까운지
         상대적으로 계산합니다.
 
-        ### 6. 오프볼 수비
+        ### 7. 오프볼 수비
 
         공 소유 선수를 제외한 공격수들에 대한
         수비 영향력을 계산합니다.
 
-        ### 7. 수비 범위
+        ### 8. 수비 범위
 
         수비 영향 반경을 타원으로 표시합니다.
 
-        ### 8. 모델의 한계
+        ### 9. 모델의 한계
 
         - 단일 프레임 기반 분석
         - 실제 코트 원근 보정 없음
@@ -1971,5 +2001,5 @@ with st.expander(
 
 
 st.caption(
-    "B-HVI AI 8.8.7 | Basketball Spatial Analysis"
+    "B-HVI AI 8.8.8 | Basketball Spatial Analysis"
 )
