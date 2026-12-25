@@ -14,12 +14,12 @@ import streamlit as st
 # ==================================================
 
 st.set_page_config(
-    page_title="B-HVI AI 8.8.5",
+    page_title="B-HVI AI 8.8.6",
     page_icon="🏀",
     layout="wide"
 )
 
-st.title("🏀 B-HVI AI 8.8.5")
+st.title("🏀 B-HVI AI 8.8.6")
 
 st.caption(
     "AI 기반 농구 공간 분석 | "
@@ -171,9 +171,7 @@ def duration_of(data):
         0
     )
 
-    duration = result[1]
-
-    return duration
+    return result[1]
 
 
 # ==================================================
@@ -643,27 +641,15 @@ def analyze(
 
 
 # ==================================================
-# 11. 확대된 선수 ID 표시
+# 11. 선수 ID 표시
+# 이전 버전 크기로 복구
 # ==================================================
 
-def draw_candidates(
-    frame,
-    df,
-    label_scale=0.85
-):
+def draw_candidates(frame, df):
 
     image = frame.copy()
 
     height, width = image.shape[:2]
-
-    font = cv2.FONT_HERSHEY_SIMPLEX
-
-    font_scale = float(label_scale)
-
-    thickness = max(
-        2,
-        int(font_scale * 2.5)
-    )
 
     for player in df.itertuples(
         index=False
@@ -684,71 +670,32 @@ def draw_candidates(
 
             color = (0, 220, 80)
 
-        # 기존보다 두꺼운 선수 테두리
+        # 기존 테두리 두께로 복구
         cv2.rectangle(
             image,
             (x1, y1),
             (x2, y2),
             color,
-            3
+            2
         )
 
-        label = f"ID {pid}"
-
-        text_size = cv2.getTextSize(
-            label,
-            font,
-            font_scale,
-            thickness
+        # 기존 ID 글자 크기로 복구
+        label = (
+            f"ID {pid} "
+            f"{player.confidence:.2f}"
         )
 
-        text_width = text_size[0][0]
-        text_height = text_size[0][1]
-
-        # ID 글자가 화면 밖으로 나가지 않도록 조절
-        tx = max(
-            0,
-            min(
-                x1,
-                max(0, width - text_width - 8)
-            )
-        )
-
-        ty = max(
-            text_height + 10,
-            y1 - 8
-        )
-
-        ty = min(
-            ty,
-            height - 5
-        )
-
-        # ID 뒤에 검은색 배경
-        cv2.rectangle(
-            image,
-            (
-                tx,
-                max(0, ty - text_height - 8)
-            ),
-            (
-                min(width - 1, tx + text_width + 8),
-                min(height - 1, ty + 5)
-            ),
-            (0, 0, 0),
-            -1
-        )
-
-        # 확대된 ID
         cv2.putText(
             image,
             label,
-            (tx + 3, ty),
-            font,
-            font_scale,
+            (
+                max(0, x1),
+                max(20, y1 - 8)
+            ),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.55,
             color,
-            thickness,
-            cv2.LINE_AA
+            2
         )
 
     return image
@@ -994,7 +941,7 @@ with st.sidebar:
     st.header("⚙️ AI 설정")
 
     model_name = st.selectbox(
-        "YOLO 모델",
+        "YOLO 모델 선택",
         [
             "yolo11n.pt",
             "yolo11s.pt",
@@ -1002,6 +949,80 @@ with st.sidebar:
         ],
         index=1
     )
+
+    # 모델별 설명
+    if model_name == "yolo11n.pt":
+
+        st.info(
+            "⚡ YOLO11n | 빠른 분석\n\n"
+            "가장 가벼운 모델입니다.\n\n"
+            "✅ 빠른 테스트에 추천\n\n"
+            "✅ 실행 부담이 적음\n\n"
+            "⚠️ 작거나 멀리 있는 선수를 "
+            "놓칠 가능성이 상대적으로 높습니다."
+        )
+
+    elif model_name == "yolo11s.pt":
+
+        st.success(
+            "⭐ YOLO11s | 균형형 모델\n\n"
+            "속도와 탐지 정확도의 균형이 좋습니다.\n\n"
+            "✅ 일반적인 NBA 영상 분석 추천\n\n"
+            "✅ 선수 탐지와 실행 속도의 균형\n\n"
+            "✅ 기본 추천 모델"
+        )
+
+    elif model_name == "yolo11m.pt":
+
+        st.warning(
+            "🎯 YOLO11m | 정확도 우선\n\n"
+            "더 큰 모델입니다.\n\n"
+            "✅ 작은 선수나 누락 후보를 "
+            "더 찾고 싶을 때 추천\n\n"
+            "✅ 정확도 개선을 기대할 수 있음\n\n"
+            "⚠️ 분석 속도가 느려지고 "
+            "메모리 사용량이 증가할 수 있습니다."
+        )
+
+    with st.expander(
+        "🤖 YOLO 모델 비교표"
+    ):
+
+        model_table = pd.DataFrame({
+            "모델": [
+                "YOLO11n",
+                "YOLO11s",
+                "YOLO11m"
+            ],
+            "속도": [
+                "빠름",
+                "보통",
+                "느림"
+            ],
+            "정확도 경향": [
+                "상대적으로 낮음",
+                "균형형",
+                "상대적으로 높음"
+            ],
+            "추천": [
+                "빠른 테스트",
+                "일반 경기 분석",
+                "정확도 우선"
+            ]
+        })
+
+        st.dataframe(
+            model_table,
+            use_container_width=True,
+            hide_index=True
+        )
+
+        st.caption(
+            "실제 속도와 탐지 결과는 "
+            "실행 환경과 영상에 따라 달라집니다."
+        )
+
+    st.divider()
 
     confidence = st.slider(
         "최소 탐지 신뢰도",
@@ -1022,20 +1043,11 @@ with st.sidebar:
         value=960
     )
 
-    st.divider()
-
-    st.header("🔎 선수 ID 표시 설정")
-
-    label_scale = st.slider(
-        "선수 ID 글자 크기",
-        min_value=0.5,
-        max_value=1.5,
-        value=0.85,
-        step=0.05
-    )
-
     st.caption(
-        "ID가 작으면 글자 크기를 높여주세요."
+        "선수가 많이 누락되면 신뢰도를 "
+        "0.10 정도로 낮추거나 "
+        "분석 해상도를 높여보세요. "
+        "단, 오탐과 실행 부담도 증가할 수 있습니다."
     )
 
     st.divider()
@@ -1436,12 +1448,13 @@ if auto_button:
 
 
 # ==================================================
-# 21. 확대된 선수 ID 확인 화면
+# 21. 선수 ID 확인
+# 사진은 크게, 테두리는 원래대로
 # ==================================================
 
 st.divider()
 
-st.header("🔎 선수 ID 확대 확인")
+st.header("🔎 선수 ID 확인")
 
 st.caption(
     "선수 ID를 쉽게 확인할 수 있도록 "
@@ -1450,11 +1463,10 @@ st.caption(
 
 preview = draw_candidates(
     frame,
-    players,
-    label_scale
+    players
 )
 
-# 기존 좌우 분할 대신 전체 너비 사용
+# 전체 너비로 사진 표시
 st.image(
     to_rgb(preview),
     caption="AI 선수 탐지 결과 및 선수 ID",
@@ -1933,5 +1945,5 @@ with st.expander(
 
 
 st.caption(
-    "B-HVI AI 8.8.5 | Basketball Spatial Analysis"
+    "B-HVI AI 8.8.6 | Basketball Spatial Analysis"
 )
