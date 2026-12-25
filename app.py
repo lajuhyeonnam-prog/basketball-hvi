@@ -13,23 +13,25 @@ import streamlit as st
 # ==================================================
 
 st.set_page_config(
-    page_title="B-HVI AI 8.3",
+    page_title="B-HVI AI 8.4",
     page_icon="🏀",
     layout="wide"
 )
 
-st.title("🏀 B-HVI AI 8.3 | 농구 공간·수비 영향력 분석")
-
-st.caption(
-    "YOLO 선수 탐지 · 유니폼 색상 자동 분류 · "
-    "수비 영역 시각화 · B-HVI 점수 분석"
+st.title(
+    "🏀 B-HVI AI 8.4 | 농구 공간 분석"
 )
 
-st.warning(
-    "본 프로그램은 연구 및 세특용 실험 모델입니다. "
-    "단일 영상 프레임의 픽셀 좌표를 사용하므로 "
-    "실제 선수의 경기력이나 정확한 수비 가능 범위를 "
-    "평가하지 않습니다."
+st.caption(
+    "영상 탐색 · 선수 자동 탐지 · "
+    "공격 공간 개방도 · 수비 압박도"
+)
+
+st.info(
+    "이 프로그램은 농구 경기의 공간 구조를 "
+    "쉽게 이해하기 위한 실험용 분석 도구입니다. "
+    "표시되는 공간과 점수는 실제 코트 면적이나 "
+    "선수의 경기력을 직접 측정한 값이 아닙니다."
 )
 
 
@@ -42,20 +44,14 @@ def load_model():
 
     from ultralytics import YOLO
 
-    model = YOLO("yolo11n.pt")
-
-    return model
+    return YOLO("yolo11n.pt")
 
 
 # ==================================================
-# 3. 영상 프레임 추출
+# 3. 영상 파일 저장
 # ==================================================
 
-def extract_frame(
-    video_bytes,
-    seconds,
-    suffix=".mp4"
-):
+def save_video(video_bytes, suffix=".mp4"):
 
     with tempfile.NamedTemporaryFile(
         suffix=suffix,
@@ -64,43 +60,67 @@ def extract_frame(
 
         temp_file.write(video_bytes)
 
-        video_path = temp_file.name
+        return temp_file.name
 
-    cap = None
+
+# ==================================================
+# 4. 영상 정보 확인
+# ==================================================
+
+def get_video_info(video_path):
+
+    cap = cv2.VideoCapture(video_path)
+
+    if not cap.isOpened():
+
+        raise ValueError(
+            "영상 파일을 열 수 없습니다."
+        )
 
     try:
 
-        cap = cv2.VideoCapture(video_path)
-
-        if not cap.isOpened():
-
-            raise ValueError(
-                "영상을 열 수 없습니다. "
-                "MP4/H.264 형식을 확인하세요."
-            )
-
-        fps = cap.get(cv2.CAP_PROP_FPS)
+        fps = cap.get(
+            cv2.CAP_PROP_FPS
+        )
 
         frame_count = cap.get(
             cv2.CAP_PROP_FRAME_COUNT
         )
 
-        duration = (
-            frame_count / fps
-            if fps > 0
-            else 0.0
-        )
-
-        if duration > 0 and seconds >= duration:
+        if fps <= 0:
 
             raise ValueError(
-                f"선택한 시점 {seconds:.1f}초가 "
-                f"영상 길이 {duration:.1f}초를 벗어났습니다."
+                "영상 FPS를 확인할 수 없습니다."
             )
+
+        duration = frame_count / fps
+
+        return fps, frame_count, duration
+
+    finally:
+
+        cap.release()
+
+
+# ==================================================
+# 5. 원하는 시점의 프레임 추출
+# ==================================================
+
+def extract_frame(video_path, seconds):
+
+    cap = cv2.VideoCapture(video_path)
+
+    if not cap.isOpened():
+
+        raise ValueError(
+            "영상을 열 수 없습니다."
+        )
+
+    try:
 
         cap.set(
             cv2.CAP_PROP_POS_MSEC,
-            max(0.0, seconds) * 1000
+            seconds * 1000
         )
 
         success, frame = cap.read()
@@ -111,21 +131,15 @@ def extract_frame(
                 "선택한 시점에서 프레임을 읽지 못했습니다."
             )
 
-        return frame, duration
+        return frame
 
     finally:
 
-        if cap is not None:
-
-            cap.release()
-
-        Path(video_path).unlink(
-            missing_ok=True
-        )
+        cap.release()
 
 
 # ==================================================
-# 4. 유니폼 색상 자동 분석
+# 6. 유니폼 색상 자동 분류
 # ==================================================
 
 def classify_uniform(
@@ -141,10 +155,8 @@ def classify_uniform(
     height, width = frame.shape[:2]
 
     box_width = x2 - x1
-    box_height = y2 - y1
 
-    # 선수 상체 중심 영역만 분석
-    # 머리, 다리, 바닥의 영향을 줄이기 위한 설정
+    box_height = y2 - y1
 
     crop_x1 = int(
         x1 + box_width * 0.25
@@ -203,16 +215,11 @@ def classify_uniform(
         cv2.COLOR_BGR2HSV
     )
 
-    # HSV 색상 채널
-
     hue = hsv[:, :, 0]
 
     saturation = hsv[:, :, 1]
 
     value = hsv[:, :, 2]
-
-    # 파란색 유니폼 탐지
-    # OpenCV Hue 범위: 0~179
 
     blue_mask = (
         (hue >= 90)
@@ -220,8 +227,6 @@ def classify_uniform(
         & (saturation >= 65)
         & (value >= 35)
     )
-
-    # 흰색 유니폼 탐지
 
     white_mask = (
         (saturation <= 65)
@@ -235,10 +240,6 @@ def classify_uniform(
     white_ratio = float(
         np.mean(white_mask)
     )
-
-    # 파란색 = GSW
-    # 흰색 = NYK
-    # 불확실한 경우 자동 제외
 
     if (
         blue_ratio >= blue_threshold
@@ -266,7 +267,7 @@ def classify_uniform(
 
 
 # ==================================================
-# 5. YOLO 선수 자동 탐지
+# 7. YOLO 선수 자동 탐지
 # ==================================================
 
 def detect_players(
@@ -322,35 +323,25 @@ def detect_players(
             "team": team,
             "foot_x": round(foot_x, 1),
             "foot_y": round(foot_y, 1),
-            "x1": round(x1, 1),
-            "y1": round(y1, 1),
-            "x2": round(x2, 1),
-            "y2": round(y2, 1),
             "blue_ratio": blue_ratio,
             "white_ratio": white_ratio
         })
 
-    columns = [
-        "id",
-        "team",
-        "foot_x",
-        "foot_y",
-        "x1",
-        "y1",
-        "x2",
-        "y2",
-        "blue_ratio",
-        "white_ratio"
-    ]
-
     return pd.DataFrame(
         rows,
-        columns=columns
+        columns=[
+            "id",
+            "team",
+            "foot_x",
+            "foot_y",
+            "blue_ratio",
+            "white_ratio"
+        ]
     )
 
 
 # ==================================================
-# 6. 선수 데이터 검증
+# 8. 선수 데이터 검증
 # ==================================================
 
 def validate_players(df):
@@ -372,13 +363,11 @@ def validate_players(df):
 
     data = df.copy()
 
-    numeric_columns = [
+    for column in [
         "id",
         "foot_x",
         "foot_y"
-    ]
-
-    for column in numeric_columns:
+    ]:
 
         data[column] = pd.to_numeric(
             data[column],
@@ -388,11 +377,11 @@ def validate_players(df):
     if data[required].isna().any().any():
 
         raise ValueError(
-            "선수 ID, 팀, 좌표에 빈칸이 있습니다."
+            "선수 데이터에 빈칸이 있습니다."
         )
 
     numeric_values = data[
-        numeric_columns
+        ["id", "foot_x", "foot_y"]
     ].to_numpy(dtype=float)
 
     if not np.isfinite(numeric_values).all():
@@ -431,7 +420,7 @@ def validate_players(df):
 
 
 # ==================================================
-# 7. B-HVI 점수 계산
+# 9. B-HVI 점수 계산
 # ==================================================
 
 def analyze(
@@ -457,19 +446,19 @@ def analyze(
     if attackers.empty:
 
         raise ValueError(
-            "공격팀 선수를 한 명 이상 지정하세요."
+            "공격팀 선수가 없습니다."
         )
 
     if defenders.empty:
 
         raise ValueError(
-            "수비팀 선수를 한 명 이상 지정하세요."
+            "수비팀 선수가 없습니다."
         )
 
     if handler not in attackers["id"].values:
 
         raise ValueError(
-            "온볼 공격수는 공격팀 선수여야 합니다."
+            "온볼 공격수 ID가 올바르지 않습니다."
         )
 
     pairs = []
@@ -541,7 +530,25 @@ def analyze(
     )
 
     # ==================================================
-    # 수비 영향력
+    # 새 기능: 공격 공간 개방도
+    # ==================================================
+
+    attack_df["openness"] = (
+        100
+        * attack_df["space_score"]
+    )
+
+    # ==================================================
+    # 새 기능: 수비 압박도
+    # ==================================================
+
+    attack_df["pressure_percent"] = (
+        100
+        - attack_df["openness"]
+    )
+
+    # ==================================================
+    # 전체 수비 영향력
     # ==================================================
 
     defense_df = pair_df.groupby(
@@ -574,10 +581,10 @@ def analyze(
     )
 
     # ==================================================
-    # 점수 정규화
+    # 수비 점수 정규화
     # ==================================================
 
-    score_columns = [
+    for raw_column, score_column in [
         (
             "defensive_influence",
             "BHVI_defense"
@@ -586,9 +593,7 @@ def analyze(
             "offball_influence",
             "BHVI_offball"
         )
-    ]
-
-    for raw_column, score_column in score_columns:
+    ]:
 
         maximum = defense_df[
             raw_column
@@ -614,22 +619,50 @@ def analyze(
 
 
 # ==================================================
-# 8. 선수 ID 및 수비 영역 시각화
+# 10. 공격 공간 해석 함수
 # ==================================================
 
-def draw_players(
+def explain_openness(score):
+
+    if score >= 70:
+
+        return (
+            "🟢 상대적으로 자유로운 공간입니다. "
+            "주변 수비수의 위치 기반 영향력이 낮습니다."
+        )
+
+    elif score >= 45:
+
+        return (
+            "🟡 어느 정도 공간이 확보되어 있지만 "
+            "수비수의 영향도 존재합니다."
+        )
+
+    else:
+
+        return (
+            "🔴 수비 압박이 큰 공간입니다. "
+            "공격수가 상대적으로 자유롭지 못한 위치입니다."
+        )
+
+
+# ==================================================
+# 11. 공간 시각화
+# ==================================================
+
+def draw_analysis(
     frame,
-    df,
+    players,
     attack_team,
-    show_ids=True,
-    show_zones=True,
-    zone_radius_m=1.05,
-    meters_per_pixel=0.02,
-    zone_opacity=0.35,
-    zone_scale=1.0,
     attack_df=None,
     defense_df=None,
-    show_scores=False
+    show_ids=True,
+    show_attack_space=True,
+    show_defense_zones=True,
+    show_scores=True,
+    zone_radius_m=1.05,
+    meters_per_pixel=0.02,
+    zone_opacity=0.35
 ):
 
     image = frame.copy()
@@ -638,36 +671,11 @@ def draw_players(
 
     image_height, image_width = image.shape[:2]
 
-    # ==================================================
-    # 수비 영역 크기 계산
-    # ==================================================
-
-    radius_px = int(
-        zone_radius_m
-        / meters_per_pixel
-        * zone_scale
-    )
-
-    radius_px = max(
-        1,
-        radius_px
-    )
-
-    # 원근감을 간이 표현하는 타원 비율
-    # 실제 호모그래피 보정은 아님
-
-    radius_x = radius_px
-
-    radius_y = max(
-        1,
-        int(radius_px * 0.45)
-    )
-
-    # ==================================================
-    # 공격·수비 점수 매핑
-    # ==================================================
-
     attack_scores = {}
+
+    openness_scores = {}
+
+    pressure_scores = {}
 
     defense_scores = {}
 
@@ -679,6 +687,20 @@ def draw_players(
             zip(
                 attack_df["attacker"],
                 attack_df["BHVI_attack"]
+            )
+        )
+
+        openness_scores = dict(
+            zip(
+                attack_df["attacker"],
+                attack_df["openness"]
+            )
+        )
+
+        pressure_scores = dict(
+            zip(
+                attack_df["attacker"],
+                attack_df["pressure_percent"]
             )
         )
 
@@ -699,63 +721,140 @@ def draw_players(
         )
 
     # ==================================================
-    # 1차: 수비 영역 그리기
+    # 수비 영역 반경
     # ==================================================
 
-    if show_zones:
-
-        for row_number, player in df.iterrows():
-
-            team = player["team"]
-
-            if team == "EXCLUDE":
-
-                continue
-
-            if team == attack_team:
-
-                continue
-
-            x = int(player["foot_x"])
-
-            y = int(player["foot_y"])
-
-            # 반투명 붉은색 수비 영역
-
-            cv2.ellipse(
-                overlay,
-                (x, y),
-                (radius_x, radius_y),
-                0,
-                0,
-                360,
-                (60, 100, 255),
-                -1
-            )
-
-        image = cv2.addWeighted(
-            overlay,
-            zone_opacity,
-            image,
-            1 - zone_opacity,
-            0
+    radius_px = max(
+        1,
+        int(
+            zone_radius_m
+            / meters_per_pixel
         )
+    )
+
+    radius_x = radius_px
+
+    radius_y = max(
+        1,
+        int(radius_px * 0.45)
+    )
 
     # ==================================================
-    # 2차: 선수 ID 및 점수 표시
+    # 1차: 공격 공간 및 수비 영역 표시
     # ==================================================
 
-    for row_number, player in df.iterrows():
-
-        player_id = int(
-            player["id"]
-        )
+    for row_number, player in players.iterrows():
 
         team = player["team"]
 
         if team == "EXCLUDE":
 
             continue
+
+        player_id = int(
+            player["id"]
+        )
+
+        x = int(
+            player["foot_x"]
+        )
+
+        y = int(
+            player["foot_y"]
+        )
+
+        is_attacker = (
+            team == attack_team
+        )
+
+        # ==================================================
+        # 공격 공간
+        # ==================================================
+
+        if is_attacker and show_attack_space:
+
+            openness = openness_scores.get(
+                player_id,
+                50.0
+            )
+
+            # 점수에 비례하는 실험용 시각화 크기
+            # 실제 열린 코트 면적은 아님
+
+            attack_radius = max(
+                8,
+                int(
+                    radius_px
+                    * (
+                        0.35
+                        + openness / 100
+                    )
+                )
+            )
+
+            cv2.ellipse(
+                overlay,
+                (x, y),
+                (
+                    attack_radius,
+                    max(
+                        1,
+                        int(attack_radius * 0.45)
+                    )
+                ),
+                0,
+                0,
+                360,
+                (60, 210, 60),
+                -1
+            )
+
+        # ==================================================
+        # 수비 영역
+        # ==================================================
+
+        if (
+            not is_attacker
+            and show_defense_zones
+        ):
+
+            cv2.ellipse(
+                overlay,
+                (x, y),
+                (
+                    radius_x,
+                    radius_y
+                ),
+                0,
+                0,
+                360,
+                (50, 70, 255),
+                -1
+            )
+
+    image = cv2.addWeighted(
+        overlay,
+        zone_opacity,
+        image,
+        1 - zone_opacity,
+        0
+    )
+
+    # ==================================================
+    # 2차: 선수 ID 및 점수 표시
+    # ==================================================
+
+    for row_number, player in players.iterrows():
+
+        team = player["team"]
+
+        if team == "EXCLUDE":
+
+            continue
+
+        player_id = int(
+            player["id"]
+        )
 
         x = int(
             player["foot_x"]
@@ -771,19 +870,15 @@ def draw_players(
 
         if is_attacker:
 
-            color = (255, 0, 0)
+            color = (50, 255, 50)
 
             prefix = "A"
 
         else:
 
-            color = (255, 255, 255)
+            color = (50, 100, 255)
 
             prefix = "D"
-
-        # ==================================================
-        # 선수 발 위치 표시
-        # ==================================================
 
         cv2.circle(
             image,
@@ -793,16 +888,8 @@ def draw_players(
             -1
         )
 
-        cv2.circle(
-            image,
-            (x, y),
-            7,
-            (0, 0, 0),
-            1
-        )
-
         # ==================================================
-        # 선수 ID 표시
+        # 선수 ID
         # ==================================================
 
         if show_ids:
@@ -844,8 +931,6 @@ def draw_players(
                 )
             )
 
-            # 검은색 테두리
-
             cv2.putText(
                 image,
                 label,
@@ -856,8 +941,6 @@ def draw_players(
                 4,
                 cv2.LINE_AA
             )
-
-            # 실제 ID 글자
 
             cv2.putText(
                 image,
@@ -871,62 +954,62 @@ def draw_players(
             )
 
         # ==================================================
-        # B-HVI 점수 표시
+        # 점수 표시
         # ==================================================
 
         if show_scores:
 
             if is_attacker:
 
-                score = attack_scores.get(
-                    player_id,
-                    0.0
+                openness = openness_scores.get(
+                    player_id
                 )
 
+                if openness is None:
+
+                    continue
+
                 score_text = (
-                    f"ATK {score:.1f}"
+                    f"OPEN {openness:.0f}"
                 )
 
             else:
 
                 defense_score = defense_scores.get(
-                    player_id,
-                    0.0
+                    player_id
                 )
 
-                offball_score = offball_scores.get(
-                    player_id,
-                    0.0
-                )
+                if defense_score is None:
+
+                    continue
 
                 score_text = (
-                    f"DEF {defense_score:.1f} "
-                    f"OFF {offball_score:.1f}"
+                    f"DEF {defense_score:.0f}"
                 )
 
             font = cv2.FONT_HERSHEY_SIMPLEX
 
-            score_size, baseline = cv2.getTextSize(
+            text_size, baseline = cv2.getTextSize(
                 score_text,
                 font,
-                0.42,
+                0.43,
                 1
             )
 
-            score_width = score_size[0]
+            text_width = text_size[0]
 
-            score_height = score_size[1]
+            text_height = text_size[1]
 
-            score_x = max(
+            text_x = max(
                 2,
                 min(
                     x + 8,
-                    image_width - score_width - 3
+                    image_width - text_width - 3
                 )
             )
 
-            score_y = max(
-                score_height + 5,
+            text_y = max(
+                text_height + 5,
                 min(
                     y + 22,
                     image_height - 5
@@ -936,12 +1019,12 @@ def draw_players(
             cv2.rectangle(
                 image,
                 (
-                    score_x - 3,
-                    score_y - score_height - 4
+                    text_x - 3,
+                    text_y - text_height - 4
                 ),
                 (
-                    score_x + score_width + 3,
-                    score_y + 4
+                    text_x + text_width + 3,
+                    text_y + 4
                 ),
                 (20, 20, 20),
                 -1
@@ -950,9 +1033,9 @@ def draw_players(
             cv2.putText(
                 image,
                 score_text,
-                (score_x, score_y),
+                (text_x, text_y),
                 font,
-                0.42,
+                0.43,
                 (255, 255, 255),
                 1,
                 cv2.LINE_AA
@@ -962,19 +1045,12 @@ def draw_players(
 
 
 # ==================================================
-# 9. 사이드바 설정
+# 12. 사이드바 설정
 # ==================================================
 
 with st.sidebar:
 
     st.header("⚙️ 분석 설정")
-
-    analysis_seconds = st.number_input(
-        "분석 시점(초)",
-        min_value=0.0,
-        value=3.0,
-        step=0.5
-    )
 
     confidence = st.slider(
         "YOLO 탐지 신뢰도",
@@ -999,7 +1075,7 @@ with st.sidebar:
     )
 
     radius = st.number_input(
-        "영향력 함수 상수 r (m)",
+        "B-HVI 영향력 상수 r",
         min_value=0.1,
         value=1.05,
         step=0.05
@@ -1008,18 +1084,28 @@ with st.sidebar:
     st.divider()
 
     # ==================================================
-    # 10. 수비 영역 설정
+    # 공간 시각화 설정
     # ==================================================
 
-    st.header("🔴 수비 영역 시각화")
+    st.header("🎨 공간 시각화")
 
-    show_zones = st.toggle(
-        "수비 영역 표시 ON/OFF",
+    show_ids = st.toggle(
+        "선수 ID 표시",
         value=True
     )
 
-    show_ids = st.toggle(
-        "선수 ID 표시 ON/OFF",
+    show_attack_space = st.toggle(
+        "🟢 공격 공간 표시",
+        value=True
+    )
+
+    show_defense_zones = st.toggle(
+        "🔴 수비 영역 표시",
+        value=True
+    )
+
+    show_scores = st.toggle(
+        "점수 표시",
         value=True
     )
 
@@ -1031,33 +1117,18 @@ with st.sidebar:
         step=0.05
     )
 
-    zone_scale = st.slider(
-        "화면 표시 크기 배율",
-        min_value=0.5,
-        max_value=2.0,
-        value=1.0,
-        step=0.1
-    )
-
     zone_opacity = st.slider(
-        "수비 영역 투명도",
+        "영역 투명도",
         min_value=0.1,
         max_value=0.8,
         value=0.35,
         step=0.05
     )
 
-    st.info(
-        "수비 영역은 선수 발 위치를 중심으로 "
-        "반투명 타원으로 표시됩니다.\n\n"
-        "실제 수비 가능 거리나 정확한 "
-        "호모그래피 보정 영역은 아닙니다."
-    )
-
     st.divider()
 
     # ==================================================
-    # 11. 유니폼 색상 자동 분류 설정
+    # 유니폼 색상 자동 분류 설정
     # ==================================================
 
     st.header("🎨 팀 자동 분류")
@@ -1078,21 +1149,15 @@ with st.sidebar:
         step=0.01
     )
 
-    st.info(
-        "파란색 유니폼 → GSW\n\n"
-        "흰색 유니폼 → NYK\n\n"
-        "색상이 불확실하면 EXCLUDE로 분류합니다."
-    )
-
     st.caption(
-        "이 자동 분류는 현재 GSW-NYK 경기의 "
-        "유니폼 색상을 가정합니다. "
-        "다른 경기에서는 설정을 수정해야 합니다."
+        "파란색 = GSW | 흰색 = NYK\n\n"
+        "현재 경기 유니폼을 기준으로 한 "
+        "실험용 자동 분류입니다."
     )
 
 
 # ==================================================
-# 12. 영상 업로드
+# 13. 영상 업로드
 # ==================================================
 
 uploaded_video = st.file_uploader(
@@ -1107,7 +1172,7 @@ uploaded_video = st.file_uploader(
 if uploaded_video is None:
 
     st.info(
-        "NBA 경기 영상을 업로드하세요."
+        "분석할 NBA 경기 영상을 업로드하세요."
     )
 
     st.stop()
@@ -1124,7 +1189,32 @@ video_key = (
     video_hash
 )
 
+# ==================================================
+# 14. 영상 변경 시 초기화
+# ==================================================
+
 if st.session_state.get("video_key") != video_key:
+
+    old_path = st.session_state.get(
+        "video_path"
+    )
+
+    if old_path:
+
+        Path(old_path).unlink(
+            missing_ok=True
+        )
+
+    suffix = Path(
+        uploaded_video.name
+    ).suffix.lower()
+
+    video_path = save_video(
+        video_bytes,
+        suffix
+    )
+
+    st.session_state["video_path"] = video_path
 
     st.session_state["video_key"] = video_key
 
@@ -1146,20 +1236,19 @@ if st.session_state.get("video_key") != video_key:
     )
 
 
+video_path = st.session_state[
+    "video_path"
+]
+
+
 # ==================================================
-# 13. 프레임 추출
+# 15. 영상 정보
 # ==================================================
 
 try:
 
-    suffix = Path(
-        uploaded_video.name
-    ).suffix.lower()
-
-    frame, duration = extract_frame(
-        video_bytes,
-        analysis_seconds,
-        suffix
+    fps, frame_count, duration = get_video_info(
+        video_path
     )
 
 except Exception as error:
@@ -1169,19 +1258,98 @@ except Exception as error:
     st.stop()
 
 
+# ==================================================
+# 16. 영상 재생
+# ==================================================
+
+st.subheader(
+    "1. 경기 영상 재생"
+)
+
+st.video(
+    video_bytes
+)
+
 st.caption(
-    f"영상 길이: {duration:.1f}초 | "
-    f"분석 시점: {analysis_seconds:.1f}초"
+    "위 영상은 자유롭게 재생하거나 "
+    "일시정지할 수 있습니다."
 )
 
 
 # ==================================================
-# 14. 프레임 변경 확인
+# 17. 분석 시점 이동
+# ==================================================
+
+st.subheader(
+    "2. 분석할 장면 선택"
+)
+
+maximum_time = max(
+    0.0,
+    (frame_count - 1) / fps
+)
+
+if maximum_time <= 0:
+
+    st.error(
+        "분석 가능한 영상 길이가 없습니다."
+    )
+
+    st.stop()
+
+analysis_seconds = st.slider(
+    "⏩ 분석 시점 이동 (초)",
+    min_value=0.0,
+    max_value=float(maximum_time),
+    value=min(
+        3.0,
+        float(maximum_time)
+    ),
+    step=0.1
+)
+
+st.caption(
+    f"전체 영상: {duration:.1f}초 | "
+    f"현재 분석 시점: {analysis_seconds:.1f}초"
+)
+
+# ==================================================
+# 18. 선택 장면 추출
+# ==================================================
+
+try:
+
+    frame = extract_frame(
+        video_path,
+        analysis_seconds
+    )
+
+except Exception as error:
+
+    st.error(str(error))
+
+    st.stop()
+
+
+st.image(
+    cv2.cvtColor(
+        frame,
+        cv2.COLOR_BGR2RGB
+    ),
+    caption=(
+        f"{analysis_seconds:.1f}초 장면"
+    ),
+    use_container_width=True
+)
+
+
+# ==================================================
+# 19. 장면 변경 시 데이터 초기화
 # ==================================================
 
 frame_key = (
     video_key,
-    analysis_seconds
+    round(analysis_seconds, 2)
 )
 
 if st.session_state.get("frame_key") != frame_key:
@@ -1207,18 +1375,22 @@ if st.session_state.get("frame_key") != frame_key:
 
 
 # ==================================================
-# 15. YOLO 자동 탐지 버튼
+# 20. YOLO 자동 탐지
 # ==================================================
 
+st.subheader(
+    "3. 선택 장면 AI 분석"
+)
+
 if st.button(
-    "🤖 YOLO 선수 자동 탐지 + 팀 색상 분류",
+    "🤖 현재 장면 선수 자동 탐지",
     type="primary"
 ):
 
     try:
 
         with st.spinner(
-            "선수 탐지 및 유니폼 색상 분석 중..."
+            "선수 탐지 및 팀 색상 분석 중..."
         ):
 
             candidates = detect_players(
@@ -1256,11 +1428,11 @@ if st.button(
 
 
 # ==================================================
-# 16. CSV 불러오기
+# 21. CSV 불러오기
 # ==================================================
 
 uploaded_csv = st.file_uploader(
-    "📂 선수 좌표 CSV 불러오기",
+    "또는 선수 좌표 CSV 불러오기",
     type=["csv"]
 )
 
@@ -1305,51 +1477,32 @@ if uploaded_csv is not None:
                 ) + 1
             )
 
-            st.success(
-                "CSV를 불러왔습니다."
-            )
-
         except Exception as error:
 
-            st.error(
-                f"CSV 오류: {error}"
-            )
+            st.error(str(error))
 
 
 # ==================================================
-# 17. 선수 데이터가 없을 때
+# 22. 선수 데이터 확인
 # ==================================================
 
 if "candidates" not in st.session_state:
 
-    st.image(
-        cv2.cvtColor(
-            frame,
-            cv2.COLOR_BGR2RGB
-        ),
-        caption="분석 장면",
-        use_container_width=True
-    )
-
     st.info(
-        "YOLO 자동 탐지를 실행하면 "
-        "선수 ID와 팀 분류 결과가 나타납니다."
+        "현재 장면 선수 자동 탐지 버튼을 누르면 "
+        "선수 ID와 공간 분석을 시작할 수 있습니다."
     )
 
     st.stop()
 
 
-# ==================================================
-# 18. 선수 검증
-# ==================================================
-
 st.subheader(
-    "1. 선수 ID 및 팀 검증"
+    "4. 선수 팀 검증"
 )
 
 st.write(
-    "파란색은 GSW, 흰색은 NYK로 자동 분류합니다. "
-    "잘못 분류된 선수는 표에서 직접 수정하세요."
+    "자동 분류된 팀을 확인하고 "
+    "잘못된 선수는 직접 수정하세요."
 )
 
 candidate_version = st.session_state.get(
@@ -1382,7 +1535,7 @@ edited_players = st.data_editor(
 
 
 # ==================================================
-# 19. 검증된 선수 데이터
+# 23. 선수 데이터 검증
 # ==================================================
 
 try:
@@ -1401,42 +1554,7 @@ except Exception as error:
 
 
 # ==================================================
-# 20. 선수 ID 미리보기
-# ==================================================
-
-st.subheader(
-    "2. 선수 ID 및 수비 영역 미리보기"
-)
-
-preview_image = draw_players(
-    frame=frame,
-    df=edited_players,
-    attack_team=attack_team,
-    show_ids=show_ids,
-    show_zones=show_zones,
-    zone_radius_m=zone_radius_m,
-    meters_per_pixel=meters_per_pixel,
-    zone_opacity=zone_opacity,
-    zone_scale=zone_scale
-)
-
-st.image(
-    cv2.cvtColor(
-        preview_image,
-        cv2.COLOR_BGR2RGB
-    ),
-    caption="선수 ID 및 수비 영역",
-    use_container_width=True
-)
-
-st.caption(
-    "A = 공격수 | D = 수비수 | "
-    "붉은 타원 = 실험용 수비 영향 영역"
-)
-
-
-# ==================================================
-# 21. 팀별 선수 수 확인
+# 24. 팀별 선수 수
 # ==================================================
 
 gsw_count = int(
@@ -1456,21 +1574,21 @@ col1, col2, col3 = st.columns(3)
 with col1:
 
     st.metric(
-        "GSW",
+        "GSW 선수",
         gsw_count
     )
 
 with col2:
 
     st.metric(
-        "NYK",
+        "NYK 선수",
         nyk_count
     )
 
 with col3:
 
     st.metric(
-        "EXCLUDE",
+        "제외된 사람",
         exclude_count
     )
 
@@ -1478,19 +1596,44 @@ if gsw_count != 5 or nyk_count != 5:
 
     st.warning(
         "일반적인 5대5 경기에서는 "
-        "각 팀 선수 5명씩 지정하는 것이 좋습니다. "
-        "누락된 선수나 잘못 분류된 선수가 있는지 "
-        "확인하세요."
+        "양 팀 선수 5명씩 확인하는 것이 좋습니다. "
+        "누락된 선수가 있는지 확인하세요."
     )
 
 
 # ==================================================
-# 22. 온볼 공격수 선택
+# 25. 선수 ID 미리보기
 # ==================================================
 
 st.subheader(
-    "3. 온볼 공격수 선택"
+    "5. 선수 위치 미리보기"
 )
+
+preview_image = draw_analysis(
+    frame=frame,
+    players=edited_players,
+    attack_team=attack_team,
+    show_ids=show_ids,
+    show_attack_space=False,
+    show_defense_zones=show_defense_zones,
+    show_scores=False,
+    zone_radius_m=zone_radius_m,
+    meters_per_pixel=meters_per_pixel,
+    zone_opacity=zone_opacity
+)
+
+st.image(
+    cv2.cvtColor(
+        preview_image,
+        cv2.COLOR_BGR2RGB
+    ),
+    use_container_width=True
+)
+
+
+# ==================================================
+# 26. 온볼 공격수 선택
+# ==================================================
 
 attack_ids = edited_players.loc[
     edited_players["team"] == attack_team,
@@ -1514,11 +1657,11 @@ else:
 
 
 # ==================================================
-# 23. B-HVI 점수 계산
+# 27. B-HVI 계산 실행
 # ==================================================
 
 if st.button(
-    "📊 B-HVI 점수 계산",
+    "📊 현재 장면 B-HVI 분석",
     type="primary"
 ):
 
@@ -1553,7 +1696,7 @@ if st.button(
             )
 
             st.success(
-                "B-HVI 분석이 완료되었습니다!"
+                "현재 장면 분석이 완료되었습니다!"
             )
 
         except Exception as error:
@@ -1564,7 +1707,7 @@ if st.button(
 
 
 # ==================================================
-# 24. 분석 결과
+# 28. 분석 결과
 # ==================================================
 
 if "result" in st.session_state:
@@ -1584,105 +1727,198 @@ if "result" in st.session_state:
     st.divider()
 
     st.subheader(
-        "4. B-HVI 분석 결과"
+        "6. 공격 공간과 수비 압박 분석"
     )
 
-    left_column, right_column = st.columns(2)
-
     # ==================================================
-    # 공격 공간 점수
+    # 29. 쉬운 설명
     # ==================================================
 
-    with left_column:
+    st.markdown(
+        """
+        ### 🎨 화면 색상 설명
 
-        st.markdown(
-            "### 🏀 공격 공간 점수"
-        )
+        🟢 초록색: 공격수가 상대적으로 활용하기 좋은 공간
 
-        attack_chart = attack_result.set_index(
-            "attacker"
-        )["BHVI_attack"]
+        🔴 빨간색: 수비수가 영향을 미치는 실험용 영역
 
-        st.bar_chart(
-            attack_chart
-        )
+        OPEN: 공격 공간 개방도
 
-        st.dataframe(
-            attack_result,
-            hide_index=True,
-            use_container_width=True
-        )
+        DEF: 수비 영향력 점수
 
-    # ==================================================
-    # 수비 영향력 점수
-    # ==================================================
-
-    with right_column:
-
-        st.markdown(
-            "### 🛡️ 수비 영향력 점수"
-        )
-
-        defense_chart = defense_result.set_index(
-            "defender"
-        )[
-            [
-                "BHVI_defense",
-                "BHVI_offball"
-            ]
-        ]
-
-        st.bar_chart(
-            defense_chart
-        )
-
-        st.dataframe(
-            defense_result,
-            hide_index=True,
-            use_container_width=True
-        )
-
-    # ==================================================
-    # 25. 최종 경기 화면 시각화
-    # ==================================================
-
-    st.subheader(
-        "5. 최종 경기 화면 시각화"
+        점수는 모두 실험용 상대 지표이며,
+        실제 코트 면적의 비율을 뜻하지 않습니다.
+        """
     )
 
-    show_final_scores = st.toggle(
-        "B-HVI 점수 화면 표시",
-        value=True
-    )
+    # ==================================================
+    # 30. 최종 시각화
+    # ==================================================
 
-    final_image = draw_players(
+    final_image = draw_analysis(
         frame=source_frame,
-        df=used_players,
+        players=used_players,
         attack_team=used_attack_team,
-        show_ids=show_ids,
-        show_zones=show_zones,
-        zone_radius_m=zone_radius_m,
-        meters_per_pixel=used_meters_per_pixel,
-        zone_opacity=zone_opacity,
-        zone_scale=zone_scale,
         attack_df=attack_result,
         defense_df=defense_result,
-        show_scores=show_final_scores
-    )
-
-    final_rgb = cv2.cvtColor(
-        final_image,
-        cv2.COLOR_BGR2RGB
+        show_ids=show_ids,
+        show_attack_space=show_attack_space,
+        show_defense_zones=show_defense_zones,
+        show_scores=show_scores,
+        zone_radius_m=zone_radius_m,
+        meters_per_pixel=used_meters_per_pixel,
+        zone_opacity=zone_opacity
     )
 
     st.image(
-        final_rgb,
-        caption="B-HVI AI 8.3 분석 결과",
+        cv2.cvtColor(
+            final_image,
+            cv2.COLOR_BGR2RGB
+        ),
+        caption="공격 공간 및 수비 영향력 분석",
         use_container_width=True
     )
 
     # ==================================================
-    # 26. 분석 이미지 다운로드
+    # 31. 공격 공간 개방도 그래프
+    # ==================================================
+
+    st.subheader(
+        "7. 공격 공간 개방도"
+    )
+
+    openness_chart = attack_result.set_index(
+        "attacker"
+    )[
+        [
+            "openness",
+            "pressure_percent"
+        ]
+    ]
+
+    st.bar_chart(
+        openness_chart
+    )
+
+    st.caption(
+        "초록색 공간 개방도와 수비 압박도는 "
+        "기존 B-HVI 공간 점수에서 계산한 "
+        "상호 보완적인 실험용 지표입니다."
+    )
+
+    # ==================================================
+    # 32. 선수별 쉬운 해석
+    # ==================================================
+
+    st.subheader(
+        "8. 선수별 공간 해석"
+    )
+
+    for row_number, player in attack_result.iterrows():
+
+        player_id = int(
+            player["attacker"]
+        )
+
+        openness = float(
+            player["openness"]
+        )
+
+        pressure = float(
+            player["pressure_percent"]
+        )
+
+        st.markdown(
+            f"### 🏀 공격수 A{player_id}"
+        )
+
+        left, right = st.columns(2)
+
+        with left:
+
+            st.metric(
+                "🟢 공격 공간 개방도",
+                f"{openness:.1f}점"
+            )
+
+        with right:
+
+            st.metric(
+                "🔴 수비 압박도",
+                f"{pressure:.1f}점"
+            )
+
+        st.progress(
+            min(
+                100,
+                max(
+                    0,
+                    int(openness)
+                )
+            )
+        )
+
+        st.info(
+            explain_openness(openness)
+        )
+
+    # ==================================================
+    # 33. 수비 영향력 그래프
+    # ==================================================
+
+    st.subheader(
+        "9. 수비수별 영향력"
+    )
+
+    defense_chart = defense_result.set_index(
+        "defender"
+    )[
+        [
+            "BHVI_defense",
+            "BHVI_offball"
+        ]
+    ]
+
+    st.bar_chart(
+        defense_chart
+    )
+
+    st.dataframe(
+        defense_result,
+        hide_index=True,
+        use_container_width=True
+    )
+
+    # ==================================================
+    # 34. 공격 점수 데이터
+    # ==================================================
+
+    st.subheader(
+        "10. 공격 공간 데이터"
+    )
+
+    st.dataframe(
+        attack_result,
+        hide_index=True,
+        use_container_width=True
+    )
+
+    # ==================================================
+    # 35. 선수 간 거리
+    # ==================================================
+
+    st.subheader(
+        "11. 선수 간 거리 분석"
+    )
+
+    st.dataframe(
+        pair_result,
+        hide_index=True,
+        use_container_width=True
+    )
+
+    # ==================================================
+    # 36. 이미지 다운로드
     # ==================================================
 
     success, image_buffer = cv2.imencode(
@@ -1693,28 +1929,24 @@ if "result" in st.session_state:
     if success:
 
         st.download_button(
-            label="📥 분석 이미지 PNG 다운로드",
+            label="📥 분석 이미지 다운로드",
             data=image_buffer.tobytes(),
-            file_name="BHVI_8_3_result.png",
+            file_name="BHVI_8_4_result.png",
             mime="image/png"
         )
 
     # ==================================================
-    # 27. CSV 다운로드
+    # 37. CSV 다운로드
     # ==================================================
-
-    st.subheader(
-        "6. 분석 데이터 다운로드"
-    )
 
     download_tables = [
         (
-            "공격 점수 CSV",
+            "공격 공간 CSV",
             attack_result,
             "BHVI_attack.csv"
         ),
         (
-            "수비 점수 CSV",
+            "수비 영향력 CSV",
             defense_result,
             "BHVI_defense.csv"
         ),
@@ -1745,56 +1977,66 @@ if "result" in st.session_state:
 
 
 # ==================================================
-# 28. 프로그램 설명
+# 38. 분석 원리 설명
 # ==================================================
 
 st.divider()
 
 st.markdown(
-    "### 📘 B-HVI AI 8.3 분석 원리"
+    "### 📘 B-HVI AI 8.4 분석 원리"
 )
 
 st.markdown(
     """
     1. 선수 탐지
 
-    YOLO11 모델을 사용해 영상 속 사람 후보를 탐지합니다.
+    YOLO11 모델로 영상 속 사람 후보를 탐지합니다.
 
-    2. 팀 자동 분류
+    2. 팀 분류
 
-    선수 상체의 HSV 색상 비율을 이용합니다.
-
-    - 파란색: GSW
-    - 흰색: NYK
-    - 불확실한 경우: EXCLUDE
-
-    자동 분류 결과는 수동으로 수정할 수 있습니다.
+    유니폼 상체 영역의 HSV 색상을 이용해
+    GSW와 NYK를 분류합니다.
 
     3. 수비 영향력
 
-    선수 간 거리의 간이 환산값을 이용합니다.
+    선수 간 간이 거리 d와 상수 r을 이용합니다.
 
     I(d) = r / (d + r)
 
     4. 공격 공간 점수
 
-    수비수들의 영향력이 작을수록 공격 공간 점수가 높아집니다.
+    공격수에게 작용하는 수비 영향력의 합을
+    pressure라고 정의합니다.
 
-    5. 오프볼 수비 영향력
+    space_score = 1 / (1 + pressure)
 
-    공을 가진 공격수를 제외한 공격수들에게 미치는
-    수비 영향력을 계산합니다.
+    5. 공격 공간 개방도
 
-    6. 수비 영역 시각화
+    openness = 100 × space_score
 
-    수비수의 발 위치를 중심으로 반투명 타원을 표시합니다.
+    6. 수비 압박도
 
-    이 타원은 실제 수비 가능 영역의 정확한 측정값이 아닌
-    실험용 시각화입니다.
+    pressure_percent = 100 - openness
+
+    7. 공간 시각화
+
+    초록색 영역은 공격 공간 개방도를
+    직관적으로 설명하기 위한 시각화입니다.
+
+    빨간색 영역은 수비수의 실험용 영향 영역입니다.
+
+    두 영역 모두 실제 코트의 정확한 면적이나
+    수비 가능 거리를 나타내지 않습니다.
+
+    8. 영상 탐색
+
+    영상 재생과 분석 시점 선택을 제공합니다.
+
+    사용자가 선택한 시점의 한 프레임을 분석합니다.
     """
 )
 
 st.caption(
-    "B-HVI AI 8.3 | "
+    "B-HVI AI 8.4 | "
     "Basketball Spatial & Defensive Influence Analysis"
 )
