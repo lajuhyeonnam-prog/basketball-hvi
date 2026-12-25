@@ -1,6 +1,6 @@
-import tempfile
 import hashlib
-import re
+import io
+import tempfile
 from pathlib import Path
 
 import cv2
@@ -9,34 +9,33 @@ import pandas as pd
 import streamlit as st
 
 
-# ==================================================
-# 1. 웹앱 설정
-# ==================================================
+# =========================================================
+# 1. 기본 설정
+# =========================================================
 
 st.set_page_config(
-    page_title="B-HVI AI 8.8",
+    page_title="B-HVI AI 8.8.1",
     page_icon="🏀",
-    layout="wide",
-    initial_sidebar_state="collapsed"
+    layout="wide"
 )
 
-st.title("🏀 B-HVI AI 8.8")
+st.title("🏀 B-HVI AI 8.8.1")
 
 st.caption(
-    "NBA 팀 자동 인식 · 유니폼 색상 분석 · "
-    "선수 후보 검증 · 공격·수비 공간 분석"
+    "AI 기반 농구 선수 위치 분석 | "
+    "공격 공간 개방도 · 수비 영향력 · 오프볼 수비"
 )
 
 st.info(
-    "단일 프레임의 선수 위치를 바탕으로 계산하는 "
-    "실험용 공간 분석 모델입니다. "
-    "실제 코트 면적이나 경기력을 직접 측정하지 않습니다."
+    "B-HVI는 한 장면의 상대적인 선수 위치를 분석하는 "
+    "실험용 지표입니다. 실제 경기력이나 실제 코트 면적을 "
+    "정확하게 측정하는 모델은 아닙니다."
 )
 
 
-# ==================================================
-# 2. NBA 팀 약어
-# ==================================================
+# =========================================================
+# 2. NBA 팀 정보
+# =========================================================
 
 NBA_TEAMS = {
     "ATL": "Atlanta Hawks",
@@ -72,9 +71,9 @@ NBA_TEAMS = {
 }
 
 
-# ==================================================
+# =========================================================
 # 3. YOLO 모델
-# ==================================================
+# =========================================================
 
 @st.cache_resource(show_spinner=False)
 def load_model(model_name):
@@ -84,20 +83,19 @@ def load_model(model_name):
     return YOLO(model_name)
 
 
-# ==================================================
-# 4. 영상 정보
-# ==================================================
+# =========================================================
+# 4. 영상 프레임 추출
+# =========================================================
 
-@st.cache_data(show_spinner=False)
-def get_video_info(video_bytes, suffix):
+def extract_frame(video_bytes, seconds):
 
     with tempfile.NamedTemporaryFile(
-        suffix=suffix,
+        suffix=".mp4",
         delete=False
-    ) as temp_file:
+    ) as f:
 
-        temp_file.write(video_bytes)
-        path = temp_file.name
+        f.write(video_bytes)
+        path = f.name
 
     cap = None
 
@@ -106,64 +104,38 @@ def get_video_info(video_bytes, suffix):
         cap = cv2.VideoCapture(path)
 
         if not cap.isOpened():
-            raise ValueError("영상을 열 수 없습니다.")
+            raise ValueError(
+                "영상을 열 수 없습니다. MP4 형식을 확인하세요."
+            )
 
         fps = cap.get(cv2.CAP_PROP_FPS)
+        total = cap.get(cv2.CAP_PROP_FRAME_COUNT)
 
-        frame_count = cap.get(
-            cv2.CAP_PROP_FRAME_COUNT
+        duration = (
+            total / fps
+            if fps > 0
+            else 0.0
         )
 
-        if fps <= 0:
-            raise ValueError("영상 FPS를 확인할 수 없습니다.")
-
-        duration = frame_count / fps
-
-        return duration, fps, frame_count
-
-    finally:
-
-        if cap is not None:
-            cap.release()
-
-        Path(path).unlink(missing_ok=True)
-
-
-# ==================================================
-# 5. 프레임 추출
-# ==================================================
-
-@st.cache_data(show_spinner=False)
-def extract_frame(video_bytes, seconds, suffix):
-
-    with tempfile.NamedTemporaryFile(
-        suffix=suffix,
-        delete=False
-    ) as temp_file:
-
-        temp_file.write(video_bytes)
-        path = temp_file.name
-
-    cap = None
-
-    try:
-
-        cap = cv2.VideoCapture(path)
-
-        if not cap.isOpened():
-            raise ValueError("영상을 열 수 없습니다.")
+        if duration > 0:
+            seconds = min(
+                max(0.0, float(seconds)),
+                max(0.0, duration - 0.05)
+            )
 
         cap.set(
             cv2.CAP_PROP_POS_MSEC,
             seconds * 1000
         )
 
-        success, frame = cap.read()
+        ok, frame = cap.read()
 
-        if not success:
-            raise ValueError("프레임 추출 실패")
+        if not ok:
+            raise ValueError(
+                "선택한 시간의 프레임을 읽지 못했습니다."
+            )
 
-        return frame
+        return frame, duration
 
     finally:
 
@@ -173,11 +145,50 @@ def extract_frame(video_bytes, seconds, suffix):
         Path(path).unlink(missing_ok=True)
 
 
-# ==================================================
-# 6. 중계 화면 OCR
-# ==================================================
+# =========================================================
+# 5. 영상 길이 확인
+# =========================================================
 
-def recognize_team_names(frame):
+def get_video_duration(video_bytes):
+
+    with tempfile.NamedTemporaryFile(
+        suffix=".mp4",
+        delete=False
+    ) as f:
+
+        f.write(video_bytes)
+        path = f.name
+
+    cap = None
+
+    try:
+
+        cap = cv2.VideoCapture(path)
+
+        if not cap.isOpened():
+            return 0.0
+
+        fps = cap.get(cv2.CAP_PROP_FPS)
+        frames = cap.get(cv2.CAP_PROP_FRAME_COUNT)
+
+        if fps <= 0:
+            return 0.0
+
+        return float(frames / fps)
+
+    finally:
+
+        if cap is not None:
+            cap.release()
+
+        Path(path).unlink(missing_ok=True)
+
+
+# =========================================================
+# 6. OCR 팀 이름 인식
+# =========================================================
+
+def recognize_teams(frame):
 
     try:
 
@@ -185,16 +196,14 @@ def recognize_team_names(frame):
 
         height, width = frame.shape[:2]
 
-        # 중계 점수판이 자주 나타나는 하단 영역
-        # 실제 방송사마다 위치가 다를 수 있음
-
-        scoreboard = frame[
-            int(height * 0.55):height,
+        # 중계 점수판이 주로 위치하는 아래쪽 영역
+        crop = frame[
+            int(height * 0.45):height,
             0:width
         ]
 
         gray = cv2.cvtColor(
-            scoreboard,
+            crop,
             cv2.COLOR_BGR2GRAY
         )
 
@@ -202,143 +211,39 @@ def recognize_team_names(frame):
             gray,
             None,
             fx=2,
-            fy=2,
-            interpolation=cv2.INTER_CUBIC
+            fy=2
         )
 
-        gray = cv2.GaussianBlur(
+        text = pytesseract.image_to_string(
             gray,
-            (3, 3),
-            0
-        )
+            config="--psm 11"
+        ).upper()
 
-        # 밝은 글씨와 어두운 글씨 모두 시도
+        import re
 
-        variants = [
-            gray,
-            cv2.bitwise_not(gray)
-        ]
+        found = []
 
-        texts = []
+        for token in re.findall(
+            r"[A-Z]{2,4}",
+            text
+        ):
 
-        for image in variants:
+            if token in NBA_TEAMS:
+                if token not in found:
+                    found.append(token)
 
-            text = pytesseract.image_to_string(
-                image,
-                config=(
-                    "--psm 11 "
-                    "-c tessedit_char_whitelist="
-                    "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-                )
-            )
-
-            texts.append(text.upper())
-
-        detected = []
-
-        for text in texts:
-
-            tokens = re.findall(
-                r"[A-Z]{2,4}",
-                text
-            )
-
-            for token in tokens:
-
-                if (
-                    token in NBA_TEAMS
-                    and token not in detected
-                ):
-
-                    detected.append(token)
-
-        if len(detected) >= 2:
-
-            return detected[:2], "OCR"
-
-        return [], "NOT_FOUND"
+        return found[:2]
 
     except Exception:
 
-        return [], "OCR_UNAVAILABLE"
+        return []
 
 
-# ==================================================
-# 7. 유니폼 대표 색상 추출
-# ==================================================
+# =========================================================
+# 7. 선수 탐지
+# =========================================================
 
-def extract_uniform_color(
-    frame,
-    x1,
-    y1,
-    x2,
-    y2
-):
-
-    height, width = frame.shape[:2]
-
-    bw = x2 - x1
-    bh = y2 - y1
-
-    # 상체 중앙 영역
-
-    cx1 = int(x1 + bw * 0.25)
-    cx2 = int(x1 + bw * 0.75)
-
-    cy1 = int(y1 + bh * 0.20)
-    cy2 = int(y1 + bh * 0.52)
-
-    cx1 = max(0, min(cx1, width))
-    cx2 = max(0, min(cx2, width))
-
-    cy1 = max(0, min(cy1, height))
-    cy2 = max(0, min(cy2, height))
-
-    if cx2 <= cx1 or cy2 <= cy1:
-
-        return None
-
-    crop = frame[
-        cy1:cy2,
-        cx1:cx2
-    ]
-
-    if crop.size == 0:
-
-        return None
-
-    # BGR에서 LAB 색상 공간으로 변환
-    # 조명 차이의 영향을 완전히 제거하지는 못함
-
-    lab = cv2.cvtColor(
-        crop,
-        cv2.COLOR_BGR2LAB
-    )
-
-    pixels = lab.reshape(
-        -1,
-        3
-    ).astype(np.float32)
-
-    if len(pixels) == 0:
-
-        return None
-
-    # 중앙값을 사용해 일부 피부색과 배경 영향 감소
-
-    median_color = np.median(
-        pixels,
-        axis=0
-    )
-
-    return median_color
-
-
-# ==================================================
-# 8. YOLO 사람 후보 탐지
-# ==================================================
-
-def detect_candidates(
+def detect_players(
     frame,
     model_name,
     confidence,
@@ -352,357 +257,207 @@ def detect_candidates(
         classes=[0],
         conf=confidence,
         imgsz=image_size,
-        iou=0.55,
-        max_det=100,
         verbose=False
     )[0]
 
-    boxes = result.boxes.xyxy.cpu().numpy()
+    rows = []
 
-    scores = result.boxes.conf.cpu().numpy()
+    boxes = result.boxes
 
-    detections = []
+    if boxes is None:
+        return pd.DataFrame()
 
-    for box, score in zip(boxes, scores):
+    xyxy = boxes.xyxy.cpu().numpy()
+    scores = boxes.conf.cpu().numpy()
 
-        x1, y1, x2, y2 = map(float, box)
+    order = np.argsort(-scores)
 
-        bw = x2 - x1
-        bh = y2 - y1
+    for pid, index in enumerate(order, 1):
 
-        if bw < 6 or bh < 12:
-            continue
+        box = xyxy[index]
 
-        if bw / bh > 2.0:
-            continue
-
-        color = extract_uniform_color(
-            frame,
-            x1,
-            y1,
-            x2,
-            y2
+        x1, y1, x2, y2 = map(
+            float,
+            box
         )
 
-        if color is None:
+        score = float(scores[index])
 
-            lab_l = np.nan
-            lab_a = np.nan
-            lab_b = np.nan
-
-        else:
-
-            lab_l = float(color[0])
-            lab_a = float(color[1])
-            lab_b = float(color[2])
-
-        detections.append({
+        rows.append({
+            "id": pid,
             "team": "EXCLUDE",
-            "confidence": round(float(score), 3),
-            "status": "REVIEW",
-            "foot_x": round((x1 + x2) / 2, 1),
-            "foot_y": round(y2, 1),
-            "x1": round(x1, 1),
-            "y1": round(y1, 1),
-            "x2": round(x2, 1),
-            "y2": round(y2, 1),
-            "lab_l": lab_l,
-            "lab_a": lab_a,
-            "lab_b": lab_b
+            "confidence": round(score, 3),
+            "x1": x1,
+            "y1": y1,
+            "x2": x2,
+            "y2": y2,
+            "foot_x": (x1 + x2) / 2,
+            "foot_y": y2
         })
 
-    detections.sort(
-        key=lambda item: item["confidence"],
-        reverse=True
-    )
+    return pd.DataFrame(rows)
 
-    for number, detection in enumerate(
-        detections,
-        start=1
-    ):
 
-        detection["id"] = number
+# =========================================================
+# 8. 유니폼 색상 추출
+# =========================================================
 
-    columns = [
-        "id",
-        "team",
-        "confidence",
-        "status",
-        "foot_x",
-        "foot_y",
-        "x1",
-        "y1",
-        "x2",
-        "y2",
-        "lab_l",
-        "lab_a",
-        "lab_b"
+def get_uniform_color(frame, row):
+
+    height, width = frame.shape[:2]
+
+    x1 = int(max(0, row["x1"]))
+    y1 = int(max(0, row["y1"]))
+
+    x2 = int(min(width, row["x2"]))
+    y2 = int(min(height, row["y2"]))
+
+    bw = x2 - x1
+    bh = y2 - y1
+
+    if bw <= 2 or bh <= 2:
+        return None
+
+    # 선수 상체 중앙 영역
+    sx1 = int(x1 + bw * 0.30)
+    sx2 = int(x1 + bw * 0.70)
+
+    sy1 = int(y1 + bh * 0.20)
+    sy2 = int(y1 + bh * 0.48)
+
+    crop = frame[
+        sy1:sy2,
+        sx1:sx2
     ]
 
-    return pd.DataFrame(
-        detections,
-        columns=columns
+    if crop.size == 0:
+        return None
+
+    lab = cv2.cvtColor(
+        crop,
+        cv2.COLOR_BGR2LAB
     )
 
+    pixels = lab.reshape(-1, 3)
 
-# ==================================================
-# 9. 대표 선수 기반 팀 자동 분류
-# ==================================================
+    return np.median(
+        pixels,
+        axis=0
+    ).astype(float)
 
-def classify_teams_by_examples(
+
+# =========================================================
+# 9. 유니폼 색상 기반 팀 분류
+# =========================================================
+
+def classify_teams(
+    frame,
     df,
     team1,
     team2,
-    example1,
-    example2,
-    auto_confidence,
-    color_threshold
+    seed1,
+    seed2
 ):
 
-    data = df.copy()
+    result = df.copy()
 
-    row1 = data[
-        data["id"] == example1
+    if seed1 == seed2:
+        return result
+
+    row1 = result[
+        result["id"] == seed1
     ]
 
-    row2 = data[
-        data["id"] == example2
+    row2 = result[
+        result["id"] == seed2
     ]
 
     if row1.empty or row2.empty:
+        return result
 
-        raise ValueError(
-            "대표 선수 ID를 찾을 수 없습니다."
-        )
+    color1 = get_uniform_color(
+        frame,
+        row1.iloc[0]
+    )
 
-    if example1 == example2:
+    color2 = get_uniform_color(
+        frame,
+        row2.iloc[0]
+    )
 
-        raise ValueError(
-            "서로 다른 대표 선수를 선택하세요."
-        )
+    if color1 is None or color2 is None:
+        return result
 
-    color_columns = [
-        "lab_l",
-        "lab_a",
-        "lab_b"
-    ]
-
-    color1 = row1.iloc[0][
-        color_columns
-    ].to_numpy(dtype=float)
-
-    color2 = row2.iloc[0][
-        color_columns
-    ].to_numpy(dtype=float)
-
-    if (
-        not np.isfinite(color1).all()
-        or not np.isfinite(color2).all()
-    ):
-
-        raise ValueError(
-            "대표 선수의 유니폼 색상을 분석할 수 없습니다."
-        )
-
-    separation = float(
-        np.linalg.norm(color1 - color2)
+    # 두 대표 선수의 유니폼 색이 너무 비슷하면
+    # 자동 분류를 수행하지 않음
+    separation = np.linalg.norm(
+        color1 - color2
     )
 
     if separation < 12:
+        return result
 
-        raise ValueError(
-            "두 대표 선수의 색상이 너무 비슷합니다. "
-            "다른 대표 선수를 선택하거나 "
-            "팀을 수동으로 지정하세요."
+    for index, row in result.iterrows():
+
+        color = get_uniform_color(
+            frame,
+            row
         )
 
-    # 기존 분류를 초기화한 뒤 새 기준 적용
-
-    data["team"] = "EXCLUDE"
-    data["status"] = "REVIEW"
-
-    for row_index, player in data.iterrows():
-
-        pid = int(player["id"])
-
-        color = player[
-            color_columns
-        ].to_numpy(dtype=float)
-
-        if not np.isfinite(color).all():
-
+        if color is None:
             continue
 
-        distance1 = float(
-            np.linalg.norm(color - color1)
+        d1 = np.linalg.norm(
+            color - color1
         )
 
-        distance2 = float(
-            np.linalg.norm(color - color2)
+        d2 = np.linalg.norm(
+            color - color2
         )
 
-        confidence = float(
-            player["confidence"]
-        )
-
-        if pid == example1:
-
-            data.at[row_index, "team"] = team1
-            data.at[row_index, "status"] = "REFERENCE"
-
-        elif pid == example2:
-
-            data.at[row_index, "team"] = team2
-            data.at[row_index, "status"] = "REFERENCE"
-
-        elif confidence < auto_confidence:
-
-            continue
-
-        elif min(distance1, distance2) > color_threshold:
-
-            continue
-
-        elif abs(distance1 - distance2) < 10:
-
-            continue
-
-        elif distance1 < distance2:
-
-            data.at[row_index, "team"] = team1
-            data.at[row_index, "status"] = "AUTO"
-
+        if d1 < d2:
+            result.at[index, "team"] = team1
         else:
+            result.at[index, "team"] = team2
 
-            data.at[row_index, "team"] = team2
-            data.at[row_index, "status"] = "AUTO"
+    result.loc[
+        result["id"] == seed1,
+        "team"
+    ] = team1
 
-    return data
+    result.loc[
+        result["id"] == seed2,
+        "team"
+    ] = team2
 
-
-# ==================================================
-# 10. 선수 데이터 검증
-# ==================================================
-
-def validate_players(df, team1, team2):
-
-    required = [
-        "id",
-        "team",
-        "foot_x",
-        "foot_y"
-    ]
-
-    for column in required:
-
-        if column not in df.columns:
-
-            raise ValueError(
-                f"필수 열 누락: {column}"
-            )
-
-    data = df.copy()
-
-    for column in [
-        "id",
-        "foot_x",
-        "foot_y"
-    ]:
-
-        data[column] = pd.to_numeric(
-            data[column],
-            errors="raise"
-        )
-
-    if data[required].isna().any().any():
-
-        raise ValueError(
-            "선수 데이터에 빈칸이 있습니다."
-        )
-
-    values = data[
-        ["id", "foot_x", "foot_y"]
-    ].to_numpy(dtype=float)
-
-    if not np.isfinite(values).all():
-
-        raise ValueError(
-            "좌표가 올바르지 않습니다."
-        )
-
-    if (data["id"] % 1 != 0).any():
-
-        raise ValueError(
-            "ID는 정수여야 합니다."
-        )
-
-    data["id"] = data["id"].astype(int)
-
-    if data["id"].duplicated().any():
-
-        raise ValueError(
-            "ID가 중복됐습니다."
-        )
-
-    if not data["team"].isin(
-        [team1, team2, "EXCLUDE"]
-    ).all():
-
-        raise ValueError(
-            "팀 지정이 올바르지 않습니다."
-        )
-
-    return data
+    return result
 
 
-# ==================================================
-# 11. 후보 팀 변경
-# ==================================================
-
-def update_candidate_team(
-    df,
-    candidate_id,
-    team
-):
-
-    data = df.copy()
-
-    mask = data["id"] == candidate_id
-
-    if not mask.any():
-
-        raise ValueError(
-            "후보 ID가 없습니다."
-        )
-
-    data.loc[mask, "team"] = team
-
-    data.loc[mask, "status"] = (
-        "MANUAL"
-        if team != "EXCLUDE"
-        else "REVIEW"
-    )
-
-    return data
-
-
-# ==================================================
-# 12. B-HVI 계산
-# ==================================================
+# =========================================================
+# 10. B-HVI 분석
+# =========================================================
 
 def analyze(
     df,
     attack_team,
-    team1,
-    team2,
     handler,
     meters_per_pixel,
     radius
 ):
 
     valid = df[
-        df["team"].isin([team1, team2])
+        df["team"] != "EXCLUDE"
     ].copy()
+
+    if valid.empty:
+        raise ValueError(
+            "분석할 선수가 없습니다."
+        )
+
+    if valid["id"].duplicated().any():
+        raise ValueError(
+            "선수 ID가 중복되었습니다."
+        )
 
     attackers = valid[
         valid["team"] == attack_team
@@ -713,1631 +468,1330 @@ def analyze(
     ]
 
     if attackers.empty or defenders.empty:
-
         raise ValueError(
-            "공격수와 수비수가 각각 필요합니다."
+            "공격수와 수비수를 각각 한 명 이상 지정하세요."
         )
 
     if handler not in attackers["id"].values:
-
         raise ValueError(
-            "온볼 공격수 ID가 올바르지 않습니다."
+            "공 소유 선수는 공격팀 선수여야 합니다."
         )
 
     pairs = []
 
-    for attacker_index, attacker in attackers.iterrows():
+    for , a in attackers.iterrows():
 
-        for defender_index, defender in defenders.iterrows():
+        for , d in defenders.iterrows():
 
             distance = float(
                 np.hypot(
-                    attacker["foot_x"] - defender["foot_x"],
-                    attacker["foot_y"] - defender["foot_y"]
+                    a["foot_x"] - d["foot_x"],
+                    a["foot_y"] - d["foot_y"]
                 ) * meters_per_pixel
             )
 
-            influence = radius / (
-                distance + radius
+            influence = (
+                radius /
+                (distance + radius)
             )
 
             pairs.append({
-                "attacker": int(attacker["id"]),
-                "defender": int(defender["id"]),
+                "attacker": int(a["id"]),
+                "defender": int(d["id"]),
                 "distance_m_proxy": distance,
                 "influence": influence
             })
 
-    pair_df = pd.DataFrame(pairs)
+    pair = pd.DataFrame(pairs)
 
-    attack_df = pair_df.groupby(
+    # 공격 공간
+    atk = pair.groupby(
         "attacker",
         as_index=False
     )["influence"].sum()
 
-    attack_df = attack_df.rename(
-        columns={"influence": "pressure"}
+    atk = atk.rename(
+        columns={
+            "influence": "pressure"
+        }
     )
 
-    attack_df["space_score"] = (
-        1 / (1 + attack_df["pressure"])
+    atk["space_score"] = (
+        1 / (1 + atk["pressure"])
     )
 
-    attack_df["BHVI_attack"] = (
-        100
-        * attack_df["space_score"]
-        / attack_df["space_score"].max()
+    maximum = atk["space_score"].max()
+
+    atk["BHVI_attack"] = (
+        100 * atk["space_score"] / maximum
     )
 
-    attack_df["openness"] = (
-        100 * attack_df["space_score"]
-    )
-
-    attack_df["pressure_percent"] = (
-        100 - attack_df["openness"]
-    )
-
-    defense_df = pair_df.groupby(
+    # 수비 영향력
+    dfs = pair.groupby(
         "defender",
         as_index=False
     )["influence"].sum()
 
-    defense_df = defense_df.rename(
+    dfs = dfs.rename(
         columns={
             "influence": "defensive_influence"
         }
     )
 
-    offball = pair_df[
-        pair_df["attacker"] != handler
+    # 오프볼 수비 영향력
+    offball = pair[
+        pair["attacker"] != handler
     ].groupby(
         "defender"
     )["influence"].sum()
 
-    defense_df["offball_influence"] = (
-        defense_df["defender"]
+    dfs["offball_influence"] = (
+        dfs["defender"]
         .map(offball)
         .fillna(0)
     )
 
-    for raw_column, score_column in [
-        ("defensive_influence", "BHVI_defense"),
-        ("offball_influence", "BHVI_offball")
+    for raw, score in [
+        (
+            "defensive_influence",
+            "BHVI_defense"
+        ),
+        (
+            "offball_influence",
+            "BHVI_offball"
+        )
     ]:
 
-        maximum = defense_df[raw_column].max()
+        maximum = dfs[raw].max()
 
         if maximum > 0:
 
-            defense_df[score_column] = (
-                100
-                * defense_df[raw_column]
-                / maximum
+            dfs[score] = (
+                100 * dfs[raw] / maximum
             )
 
         else:
 
-            defense_df[score_column] = 0.0
+            dfs[score] = 0.0
 
     return (
-        attack_df.round(2),
-        defense_df.round(2),
-        pair_df.round(3)
+        atk.round(2),
+        dfs.round(2),
+        pair.round(3)
     )
 
 
-# ==================================================
-# 13. 화면 텍스트 표시
-# ==================================================
+# =========================================================
+# 11. 선수 ID 표시
+# =========================================================
 
-def draw_label(
-    image,
-    text,
-    x,
-    y,
-    color,
-    font_scale=0.55
-):
-
-    height, width = image.shape[:2]
-
-    font = cv2.FONT_HERSHEY_SIMPLEX
-
-    text_size, baseline = cv2.getTextSize(
-        text,
-        font,
-        font_scale,
-        2
-    )
-
-    tw = text_size[0]
-    th = text_size[1]
-
-    tx = max(
-        2,
-        min(x + 7, max(2, width - tw - 2))
-    )
-
-    ty = max(
-        th + 3,
-        min(y - 8, height - 3)
-    )
-
-    cv2.putText(
-        image,
-        text,
-        (tx, ty),
-        font,
-        font_scale,
-        (0, 0, 0),
-        4,
-        cv2.LINE_AA
-    )
-
-    cv2.putText(
-        image,
-        text,
-        (tx, ty),
-        font,
-        font_scale,
-        color,
-        2,
-        cv2.LINE_AA
-    )
-
-
-# ==================================================
-# 14. 후보 ID 표시
-# ==================================================
-
-def draw_candidates(
-    frame,
-    candidates,
-    team1,
-    team2
-):
+def draw_candidates(frame, df):
 
     image = frame.copy()
 
-    for row_index, player in candidates.iterrows():
+    height, width = image.shape[:2]
 
-        pid = int(player["id"])
+    for , row in df.iterrows():
 
-        team = player["team"]
+        pid = int(row["id"])
 
-        x = int(player["foot_x"])
-        y = int(player["foot_y"])
+        x1 = int(row["x1"])
+        y1 = int(row["y1"])
+        x2 = int(row["x2"])
+        y2 = int(row["y2"])
 
-        if team == team1:
+        team = row["team"]
 
-            color = (255, 120, 0)
-            label = f"T1-{pid}"
-
-        elif team == team2:
-
-            color = (255, 255, 255)
-            label = f"T2-{pid}"
-
+        if team == "EXCLUDE":
+            color = (130, 130, 130)
         else:
+            color = (0, 220, 80)
 
-            color = (0, 220, 255)
-            label = f"C{pid}"
-
-        if all(
-            column in candidates.columns
-            for column in ["x1", "y1", "x2", "y2"]
-        ):
-
-            x1 = int(player["x1"])
-            y1 = int(player["y1"])
-            x2 = int(player["x2"])
-            y2 = int(player["y2"])
-
-            cv2.rectangle(
-                image,
-                (x1, y1),
-                (x2, y2),
-                color,
-                1
-            )
-
-        cv2.circle(
+        cv2.rectangle(
             image,
-            (x, y),
-            6,
+            (x1, y1),
+            (x2, y2),
             color,
-            -1
+            2
         )
 
-        draw_label(
+        label = (
+            f"ID {pid} "
+            f"{row['confidence']:.2f}"
+        )
+
+        tx = max(0, x1)
+        ty = max(20, y1 - 8)
+
+        cv2.putText(
             image,
             label,
-            x,
-            y,
-            color
+            (tx, ty),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.55,
+            color,
+            2
         )
 
     return image
 
 
-# ==================================================
-# 15. 공격·수비 공간 시각화
-# ==================================================
+# =========================================================
+# 12. 분석 결과 시각화
+# =========================================================
 
-def draw_analysis(
+def annotate(
     frame,
-    players,
+    df,
+    atk,
+    dfs,
     attack_team,
-    attack_df=None,
-    defense_df=None,
-    show_ids=True,
-    show_attack_space=True,
-    show_defense_zones=True,
-    show_scores=True,
-    zone_radius_m=1.05,
-    meters_per_pixel=0.02,
-    zone_opacity=0.35
+    show_radius,
+    radius,
+    meters_per_pixel
 ):
 
     image = frame.copy()
+
+    height, width = image.shape[:2]
+
+    attack_map = dict(
+        zip(
+            atk["attacker"],
+            atk["BHVI_attack"]
+        )
+    )
+
+    defense_map = dict(
+        zip(
+            dfs["defender"],
+            dfs["BHVI_defense"]
+        )
+    )
+
+    offball_map = dict(
+        zip(
+            dfs["defender"],
+            dfs["BHVI_offball"]
+        )
+    )
+
     overlay = image.copy()
 
-    openness_scores = {}
-    defense_scores = {}
-
-    if attack_df is not None:
-
-        openness_scores = dict(
-            zip(
-                attack_df["attacker"],
-                attack_df["openness"]
-            )
-        )
-
-    if defense_df is not None:
-
-        defense_scores = dict(
-            zip(
-                defense_df["defender"],
-                defense_df["BHVI_defense"]
-            )
-        )
+    radius_px = int(
+        radius / meters_per_pixel
+    )
 
     radius_px = max(
         1,
-        int(zone_radius_m / meters_per_pixel)
+        min(radius_px, max(width, height))
     )
 
-    radius_y = max(
-        1,
-        int(radius_px * 0.45)
-    )
+    # 수비 범위
+    if show_radius:
 
-    # 공간 영역 표시
+        for , row in df.iterrows():
 
-    for row_index, player in players.iterrows():
+            if row["team"] in [
+                "EXCLUDE",
+                attack_team
+            ]:
+                continue
 
-        team = player["team"]
-
-        if team == "EXCLUDE":
-            continue
-
-        pid = int(player["id"])
-
-        x = int(player["foot_x"])
-        y = int(player["foot_y"])
-
-        is_attack = team == attack_team
-
-        if (
-            is_attack
-            and show_attack_space
-            and pid in openness_scores
-        ):
-
-            openness = openness_scores[pid]
-
-            attack_radius = max(
-                8,
-                int(
-                    radius_px
-                    * (0.35 + openness / 100)
-                )
-            )
+            x = int(row["foot_x"])
+            y = int(row["foot_y"])
 
             cv2.ellipse(
                 overlay,
                 (x, y),
                 (
-                    attack_radius,
-                    max(
-                        1,
-                        int(attack_radius * 0.45)
-                    )
+                    radius_px,
+                    max(1, int(radius_px * 0.45))
                 ),
                 0,
                 0,
                 360,
-                (60, 210, 60),
+                (0, 80, 255),
                 -1
             )
 
-        if (
-            not is_attack
-            and show_defense_zones
-        ):
+        image = cv2.addWeighted(
+            overlay,
+            0.22,
+            image,
+            0.78,
+            0
+        )
 
-            cv2.ellipse(
-                overlay,
-                (x, y),
-                (radius_px, radius_y),
-                0,
-                0,
-                360,
-                (50, 70, 255),
-                -1
-            )
+    # 선수별 점수
+    for , row in df.iterrows():
 
-    image = cv2.addWeighted(
-        overlay,
-        zone_opacity,
-        image,
-        1 - zone_opacity,
-        0
-    )
-
-    # 선수 ID와 점수
-
-    for row_index, player in players.iterrows():
-
-        team = player["team"]
-
-        if team == "EXCLUDE":
+        if row["team"] == "EXCLUDE":
             continue
 
-        pid = int(player["id"])
+        pid = int(row["id"])
 
-        x = int(player["foot_x"])
-        y = int(player["foot_y"])
+        x = int(row["foot_x"])
+        y = int(row["foot_y"])
 
-        is_attack = team == attack_team
+        is_attack = (
+            row["team"] == attack_team
+        )
 
         if is_attack:
 
-            color = (50, 255, 50)
-            prefix = "A"
+            color = (255, 180, 30)
+
+            score = attack_map.get(
+                pid,
+                0
+            )
+
+            text = (
+                f"A{pid} OPEN {score:.1f}"
+            )
 
         else:
 
-            color = (50, 100, 255)
-            prefix = "D"
+            color = (40, 90, 255)
+
+            score = defense_map.get(
+                pid,
+                0
+            )
+
+            off = offball_map.get(
+                pid,
+                0
+            )
+
+            text = (
+                f"D{pid} {score:.1f} "
+                f"OFF {off:.1f}"
+            )
 
         cv2.circle(
             image,
             (x, y),
-            6,
+            7,
             color,
             -1
         )
 
-        if show_ids:
+        font = cv2.FONT_HERSHEY_SIMPLEX
 
-            draw_label(
-                image,
-                f"{prefix}{pid}",
-                x,
-                y,
-                color
-            )
+        (tw, th), _ = cv2.getTextSize(
+            text,
+            font,
+            0.48,
+            1
+        )
 
-        if show_scores:
+        tx = max(
+            0,
+            min(x - tw // 2, width - tw)
+        )
 
-            if is_attack:
+        ty = max(
+            th + 5,
+            min(y - 15, height - 5)
+        )
 
-                score = openness_scores.get(pid)
+        cv2.rectangle(
+            image,
+            (tx - 3, ty - th - 4),
+            (tx + tw + 3, ty + 4),
+            (15, 15, 15),
+            -1
+        )
 
-                if score is None:
-                    continue
-
-                text = f"OPEN {score:.0f}"
-
-            else:
-
-                score = defense_scores.get(pid)
-
-                if score is None:
-                    continue
-
-                text = f"DEF {score:.0f}"
-
-            font = cv2.FONT_HERSHEY_SIMPLEX
-
-            text_size, baseline = cv2.getTextSize(
-                text,
-                font,
-                0.42,
-                1
-            )
-
-            tw = text_size[0]
-            th = text_size[1]
-
-            height, width = image.shape[:2]
-
-            tx = max(
-                2,
-                min(x + 8, max(2, width - tw - 3))
-            )
-
-            ty = max(
-                th + 5,
-                min(y + 22, height - 5)
-            )
-
-            cv2.rectangle(
-                image,
-                (tx - 3, ty - th - 4),
-                (tx + tw + 3, ty + 4),
-                (20, 20, 20),
-                -1
-            )
-
-            cv2.putText(
-                image,
-                text,
-                (tx, ty),
-                font,
-                0.42,
-                (255, 255, 255),
-                1,
-                cv2.LINE_AA
-            )
+        cv2.putText(
+            image,
+            text,
+            (tx, ty),
+            font,
+            0.48,
+            color,
+            1,
+            cv2.LINE_AA
+        )
 
     return image
 
 
-# ==================================================
-# 16. 사이드바
-# ==================================================
+# =========================================================
+# 13. 이미지 변환
+# =========================================================
+
+def to_rgb(image):
+
+    return cv2.cvtColor(
+        image,
+        cv2.COLOR_BGR2RGB
+    )
+
+
+def to_png(image):
+
+    ok, buffer = cv2.imencode(
+        ".png",
+        image
+    )
+
+    if not ok:
+        raise ValueError(
+            "이미지 저장에 실패했습니다."
+        )
+
+    return buffer.tobytes()
+
+
+# =========================================================
+# 14. 사이드바 설정
+# =========================================================
 
 with st.sidebar:
 
     st.header("⚙️ AI 설정")
 
-    model_choice = st.selectbox(
+    model_name = st.selectbox(
         "YOLO 모델",
         [
-            "YOLO11s (권장)",
-            "YOLO11n (빠른 모드)",
-            "YOLO11m (정밀 모드)"
-        ]
+            "yolo11n.pt",
+            "yolo11s.pt",
+            "yolo11m.pt"
+        ],
+        index=1
     )
-
-    model_map = {
-        "YOLO11n (빠른 모드)": "yolo11n.pt",
-        "YOLO11s (권장)": "yolo11s.pt",
-        "YOLO11m (정밀 모드)": "yolo11m.pt"
-    }
-
-    model_name = model_map[model_choice]
 
     confidence = st.slider(
-        "후보 탐지 신뢰도",
-        0.05,
-        0.50,
-        0.10,
-        0.05
-    )
-
-    auto_confidence = st.slider(
-        "자동 팀 분류 최소 신뢰도",
-        0.30,
-        0.95,
-        0.60,
-        0.05
-    )
-
-    image_size = st.select_slider(
-        "AI 이미지 크기",
-        options=[640, 768, 960, 1280],
-        value=960
-    )
-
-    color_threshold = st.slider(
-        "유니폼 색상 허용 거리",
-        10,
-        100,
-        45,
-        5
-    )
-
-    st.caption(
-        "색상 허용 거리가 작을수록 "
-        "자동 분류가 보수적으로 작동합니다."
-    )
-
-    st.divider()
-
-    st.header("🏀 공간 분석 설정")
-
-    meters_per_pixel = st.number_input(
-        "실험용 픽셀→미터 비율",
-        min_value=0.0001,
-        max_value=1.0,
-        value=0.02,
-        step=0.005,
-        format="%.4f"
-    )
-
-    radius = st.number_input(
-        "B-HVI 영향력 상수 r",
-        min_value=0.1,
-        value=1.05,
+        "최소 탐지 신뢰도",
+        min_value=0.05,
+        max_value=0.80,
+        value=0.15,
         step=0.05
     )
 
+    image_size = st.select_slider(
+        "분석 해상도",
+        options=[
+            640,
+            768,
+            960,
+            1280
+        ],
+        value=960
+    )
+
     st.divider()
 
-    st.header("🎨 시각화 설정")
+    st.header("📏 공간 분석 설정")
 
-    show_ids = st.toggle(
-        "선수 ID 표시",
+    meters_per_pixel = st.number_input(
+        "픽셀당 거리 환산값",
+        min_value=0.001,
+        max_value=0.100,
+        value=0.020,
+        step=0.001,
+        format="%.3f"
+    )
+
+    radius = st.slider(
+        "수비 영향 반경",
+        min_value=0.5,
+        max_value=5.0,
+        value=2.0,
+        step=0.1
+    )
+
+    show_radius = st.checkbox(
+        "수비 범위 표시",
         value=True
     )
 
-    show_attack_space = st.toggle(
-        "공격 공간 표시",
-        value=True
-    )
-
-    show_defense_zones = st.toggle(
-        "수비 영역 표시",
-        value=True
-    )
-
-    show_scores = st.toggle(
-        "점수 표시",
-        value=True
-    )
-
-    zone_radius_m = st.slider(
-        "수비 영역 반경",
-        0.3,
-        3.0,
-        1.05,
-        0.05
-    )
-
-    zone_opacity = st.slider(
-        "영역 투명도",
-        0.1,
-        0.8,
-        0.35,
-        0.05
+    st.caption(
+        "수비 범위는 실험용 시각화입니다. "
+        "실제 수비 가능 면적과 일치하지 않습니다."
     )
 
 
-# ==================================================
-# 17. 영상 업로드
-# ==================================================
+# =========================================================
+# 15. 영상 업로드
+# =========================================================
 
-uploaded_video = st.file_uploader(
-    "🏀 NBA 경기 영상 업로드",
-    type=["mp4", "mov", "m4v"]
+uploaded = st.file_uploader(
+    "🎬 분석할 농구 영상을 업로드하세요",
+    type=[
+        "mp4",
+        "mov",
+        "m4v"
+    ]
 )
 
-if uploaded_video is None:
+if uploaded is None:
 
-    st.info("분석할 영상을 업로드하세요.")
+    st.info(
+        "영상을 업로드하면 AI 분석을 시작할 수 있습니다."
+    )
+
     st.stop()
 
 
-video_bytes = uploaded_video.getvalue()
+video_bytes = uploaded.getvalue()
 
 video_hash = hashlib.sha256(
     video_bytes
-).hexdigest()
+).hexdigest()[:16]
 
-video_key = (
-    uploaded_video.name,
-    video_hash
+duration = get_video_duration(
+    video_bytes
 )
 
-suffix = Path(
-    uploaded_video.name
-).suffix.lower()
+if duration <= 0:
 
-if st.session_state.get("video_key") != video_key:
+    st.error(
+        "영상 길이를 읽을 수 없습니다. "
+        "MP4/H.264 영상으로 다시 시도하세요."
+    )
 
-    st.session_state["video_key"] = video_key
+    st.stop()
 
-    st.session_state.pop("candidates", None)
-    st.session_state.pop("result", None)
-    st.session_state.pop("result_signature", None)
-    st.session_state.pop("ocr_teams", None)
 
-    st.session_state["candidate_version"] = (
-        st.session_state.get("candidate_version", 0) + 1
+# =========================================================
+# 16. 영상 재생 및 시간 이동
+# =========================================================
+
+video_col, control_col = st.columns(
+    [1.3, 1],
+    gap="medium"
+)
+
+with video_col:
+
+    st.subheader("🎬 원본 영상")
+
+    st.video(video_bytes)
+
+with control_col:
+
+    st.subheader("⏱️ 분석 시점")
+
+    seconds = st.slider(
+        "분석할 시간(초)",
+        min_value=0.0,
+        max_value=float(duration),
+        value=0.0,
+        step=0.1
+    )
+
+    st.write(
+        f"영상 길이: {duration:.1f}초"
+    )
+
+    st.caption(
+        "위 영상 플레이어와 시간 슬라이더는 "
+        "자동으로 동기화되지 않습니다."
     )
 
 
-# ==================================================
-# 18. 영상 정보
-# ==================================================
+# =========================================================
+# 17. 현재 프레임
+# =========================================================
 
 try:
 
-    duration, fps, frame_count = get_video_info(
+    frame, _ = extract_frame(
         video_bytes,
-        suffix
+        seconds
     )
 
-except Exception as error:
+except Exception as e:
 
-    st.error(str(error))
+    st.error(str(e))
     st.stop()
 
 
-# ==================================================
-# 19. 분석 시점 선택
-# ==================================================
-
-maximum_time = max(
-    0.0,
-    (frame_count - 1) / fps
-)
-
-if maximum_time <= 0:
-
-    st.error("분석 가능한 영상이 없습니다.")
-    st.stop()
-
-time_col, info_col = st.columns([4, 1])
-
-with time_col:
-
-    analysis_seconds = st.slider(
-        "⏩ 분석 시점",
-        0.0,
-        float(maximum_time),
-        min(3.0, float(maximum_time)),
-        0.1
-    )
-
-with info_col:
-
-    st.metric(
-        "현재 시점",
-        f"{analysis_seconds:.1f}초"
-    )
-
-
-# ==================================================
-# 20. 프레임 추출
-# ==================================================
-
-try:
-
-    frame = extract_frame(
-        video_bytes,
-        analysis_seconds,
-        suffix
-    )
-
-except Exception as error:
-
-    st.error(str(error))
-    st.stop()
-
-
-# ==================================================
-# 21. 장면 변경 확인
-# ==================================================
+# =========================================================
+# 18. OCR 팀 이름
+# =========================================================
 
 frame_key = (
-    video_key,
-    round(analysis_seconds, 2)
+    video_hash,
+    round(seconds, 1)
 )
 
-if st.session_state.get("frame_key") != frame_key:
+if st.session_state.get(
+    "ocr_frame_key"
+) != frame_key:
 
-    st.session_state["frame_key"] = frame_key
-
-    st.session_state.pop("candidates", None)
-    st.session_state.pop("result", None)
-    st.session_state.pop("result_signature", None)
-
-    st.session_state["candidate_version"] = (
-        st.session_state.get("candidate_version", 0) + 1
-    )
-
-
-# ==================================================
-# 22. 팀 이름 OCR
-# ==================================================
-
-st.markdown("### 🏷️ 경기 팀 설정")
-
-if "ocr_teams" not in st.session_state:
-
-    detected_teams, ocr_status = recognize_team_names(
+    found_teams = recognize_teams(
         frame
     )
 
-    if len(detected_teams) == 2:
+    st.session_state["ocr_frame_key"] = (
+        frame_key
+    )
 
-        st.session_state["ocr_teams"] = detected_teams
+    st.session_state["ocr_found"] = (
+        found_teams
+    )
 
-    else:
 
-        st.session_state["ocr_teams"] = [
-            "TEAM1",
-            "TEAM2"
-        ]
-
-team_col1, team_col2, ocr_col = st.columns(
-    [2, 2, 1]
+found_teams = st.session_state.get(
+    "ocr_found",
+    []
 )
+
+default_team1 = (
+    found_teams[0]
+    if len(found_teams) >= 1
+    else "TEAM_A"
+)
+
+default_team2 = (
+    found_teams[1]
+    if len(found_teams) >= 2
+    else "TEAM_B"
+)
+
+
+st.subheader("🏀 경기 팀 설정")
+
+if found_teams:
+
+    st.success(
+        "OCR 인식 후보: "
+        + ", ".join(found_teams)
+    )
+
+else:
+
+    st.warning(
+        "중계 화면에서 팀 이름을 확실하게 "
+        "인식하지 못했습니다. 직접 입력하세요."
+    )
+
+
+team_col1, team_col2 = st.columns(2)
 
 with team_col1:
 
     team1 = st.text_input(
-        "팀 1",
-        value=st.session_state["ocr_teams"][0],
-        key=f"team1_{video_hash[:12]}"
+        "첫 번째 팀",
+        value=default_team1,
+        key=f"team1{video_hash}{default_team1}"
     ).strip().upper()
 
 with team_col2:
 
     team2 = st.text_input(
-        "팀 2",
-        value=st.session_state["ocr_teams"][1],
-        key=f"team2_{video_hash[:12]}"
+        "두 번째 팀",
+        value=default_team2,
+        key=f"team2{video_hash}{default_team2}"
     ).strip().upper()
 
-with ocr_col:
 
-    if st.button(
-        "🔍 팀 재인식",
-        use_container_width=True
-    ):
-
-        detected_teams, ocr_status = recognize_team_names(
-            frame
-        )
-
-        if len(detected_teams) == 2:
-
-            st.session_state["ocr_teams"] = detected_teams
-
-            st.session_state[
-                f"team1_{video_hash[:12]}"
-            ] = detected_teams[0]
-
-            st.session_state[
-                f"team2_{video_hash[:12]}"
-            ] = detected_teams[1]
-
-            st.rerun()
-
-        else:
-
-            st.warning(
-                "팀 이름을 인식하지 못했습니다. "
-                "직접 입력해 주세요."
-            )
-
-if not team1 or not team2 or team1 == team2:
+if not team1 or not team2:
 
     st.error(
-        "서로 다른 두 팀 이름을 입력하세요."
+        "두 팀의 이름을 모두 입력하세요."
     )
 
     st.stop()
 
-team_key = (team1, team2)
 
-if st.session_state.get("team_key") != team_key:
+if team1 == team2:
 
-    st.session_state["team_key"] = team_key
-
-    st.session_state.pop("candidates", None)
-    st.session_state.pop("result", None)
-    st.session_state.pop("result_signature", None)
-
-    st.session_state["candidate_version"] = (
-        st.session_state.get("candidate_version", 0) + 1
+    st.error(
+        "두 팀의 이름은 서로 달라야 합니다."
     )
 
-attack_team = st.selectbox(
-    "🏀 현재 공격팀",
-    [team1, team2],
-    horizontal=True
+    st.stop()
+
+
+# =========================================================
+# 19. AI 탐지 실행
+# =========================================================
+
+detect_key = (
+    video_hash,
+    round(seconds, 1),
+    model_name,
+    confidence,
+    image_size
 )
+
+if st.session_state.get(
+    "detect_key"
+) != detect_key:
+
+    st.session_state["detect_key"] = (
+        detect_key
+    )
+
+    st.session_state["players"] = None
+
+    st.session_state["editor_version"] = (
+        st.session_state.get(
+            "editor_version",
+            0
+        ) + 1
+    )
+
+
+if st.button(
+    "🤖 현재 장면 AI 선수 탐지",
+    type="primary",
+    use_container_width=True
+):
+
+    with st.spinner(
+        "AI가 선수 후보를 찾고 있습니다..."
+    ):
+
+        try:
+
+            detected = detect_players(
+                frame,
+                model_name,
+                confidence,
+                image_size
+            )
+
+            st.session_state["players"] = (
+                detected
+            )
+
+            st.session_state["editor_version"] += 1
+
+        except Exception as e:
+
+            st.error(
+                f"선수 탐지 실패: {e}"
+            )
+
+
+players = st.session_state.get(
+    "players"
+)
+
+if players is None:
+
+    st.image(
+        to_rgb(frame),
+        caption="현재 선택한 장면",
+        use_container_width=True
+    )
+
+    st.info(
+        "위의 AI 선수 탐지 버튼을 눌러주세요."
+    )
+
+    st.stop()
+
+
+if players.empty:
+
+    st.warning(
+        "탐지된 사람이 없습니다. "
+        "신뢰도를 낮추거나 해상도를 높여보세요."
+    )
+
+    st.stop()
+
+
+# =========================================================
+# 20. 팀 자동 분류
+# =========================================================
+
+st.subheader("👕 유니폼 기반 팀 분류")
 
 st.caption(
-    "OCR은 중계 화면의 글자를 읽는 보조 기능입니다. "
-    "방송사별 점수판 위치와 화질에 따라 실패할 수 있으므로 "
-    "팀 이름을 확인해 주세요."
+    "각 팀의 대표 선수 ID를 하나씩 선택하세요. "
+    "AI가 상체 유니폼 색상을 비교해 나머지 후보를 분류합니다."
 )
 
-
-# ==================================================
-# 23. 탭 구성
-# ==================================================
-
-tab_analysis, tab_result, tab_detail = st.tabs(
-    [
-        "🎯 선수 분석",
-        "📊 분석 결과",
-        "📋 상세 데이터"
-    ]
+candidate_ids = (
+    players["id"]
+    .astype(int)
+    .tolist()
 )
 
+seed_col1, seed_col2, seed_col3 = st.columns(
+    [1, 1, 1]
+)
 
-# ==================================================
-# 24. 선수 분석 탭
-# ==================================================
+with seed_col1:
 
-with tab_analysis:
-
-    left, right = st.columns(
-        [1.5, 1],
-        gap="medium"
+    seed1 = st.selectbox(
+        f"{team1} 대표 선수 ID",
+        candidate_ids,
+        index=0
     )
 
-    # 오른쪽 조작 패널
-
-    with right:
-
-        st.markdown("### 🤖 선수 후보 탐지")
-
-        if st.button(
-            "🤖 AI 후보 탐지",
-            type="primary",
-            use_container_width=True
-        ):
-
-            try:
-
-                with st.spinner(
-                    "사람 후보 탐지 중..."
-                ):
-
-                    candidates = detect_candidates(
-                        frame,
-                        model_name,
-                        confidence,
-                        image_size
-                    )
-
-                st.session_state[
-                    "candidates"
-                ] = candidates
-
-                st.session_state.pop("result", None)
-                st.session_state.pop(
-                    "result_signature",
-                    None
-                )
-
-                st.session_state["candidate_version"] = (
-                    st.session_state.get(
-                        "candidate_version",
-                        0
-                    ) + 1
-                )
-
-                st.success(
-                    f"{len(candidates)}명 후보 탐지 완료"
-                )
-
-            except Exception as error:
-
-                st.error(str(error))
-
-        if "candidates" in st.session_state:
-
-            candidates = st.session_state[
-                "candidates"
-            ]
-
-            candidate_version = st.session_state.get(
-                "candidate_version",
-                0
-            )
-
-            # ==================================================
-            # 25. 대표 선수 선택
-            # ==================================================
-
-            st.markdown(
-                "### 🎨 유니폼 자동 분류"
-            )
-
-            st.caption(
-                "각 팀의 유니폼이 확실히 보이는 "
-                "대표 선수 ID를 하나씩 선택하세요."
-            )
-
-            candidate_ids = candidates[
-                "id"
-            ].astype(int).tolist()
-
-            if len(candidate_ids) >= 2:
-
-                ref_col1, ref_col2 = st.columns(2)
-
-                with ref_col1:
-
-                    example1 = st.selectbox(
-                        f"{team1} 대표 ID",
-                        candidate_ids,
-                        key="example_team1"
-                    )
-
-                with ref_col2:
-
-                    example2 = st.selectbox(
-                        f"{team2} 대표 ID",
-                        candidate_ids,
-                        index=1,
-                        key="example_team2"
-                    )
-
-                if st.button(
-                    "🎨 유니폼 기준으로 팀 자동 분류",
-                    use_container_width=True
-                ):
-
-                    try:
-
-                        updated = classify_teams_by_examples(
-                            candidates,
-                            team1,
-                            team2,
-                            example1,
-                            example2,
-                            auto_confidence,
-                            color_threshold
-                        )
-
-                        st.session_state[
-                            "candidates"
-                        ] = updated
-
-                        st.session_state.pop(
-                            "result",
-                            None
-                        )
-
-                        st.session_state.pop(
-                            "result_signature",
-                            None
-                        )
-
-                        st.session_state["candidate_version"] = (
-                            st.session_state.get(
-                                "candidate_version",
-                                0
-                            ) + 1
-                        )
-
-                        st.rerun()
-
-                    except Exception as error:
-
-                        st.error(str(error))
-
-            # ==================================================
-            # 26. 후보 검증
-            # ==================================================
-
-            st.markdown("### 👥 후보 검증")
-
-            editor_key = (
-                f"candidate_editor_{candidate_version}"
-            )
-
-            edited = st.data_editor(
-                candidates,
-                hide_index=True,
-                num_rows="fixed",
-                height=230,
-                use_container_width=True,
-                key=editor_key,
-                disabled=[
-                    "id",
-                    "confidence",
-                    "status",
-                    "x1",
-                    "y1",
-                    "x2",
-                    "y2",
-                    "lab_l",
-                    "lab_a",
-                    "lab_b"
-                ],
-                column_config={
-                    "team": st.column_config.SelectboxColumn(
-                        "팀",
-                        options=[
-                            team1,
-                            team2,
-                            "EXCLUDE"
-                        ],
-                        required=True
-                    )
-                }
-            )
-
-            try:
-
-                edited = validate_players(
-                    edited,
-                    team1,
-                    team2
-                )
-
-            except Exception as error:
-
-                st.error(str(error))
-                st.stop()
-
-            count1 = int(
-                (edited["team"] == team1).sum()
-            )
-
-            count2 = int(
-                (edited["team"] == team2).sum()
-            )
-
-            excluded_count = int(
-                (edited["team"] == "EXCLUDE").sum()
-            )
-
-            m1, m2, m3 = st.columns(3)
-
-            with m1:
-                st.metric(team1, count1)
-
-            with m2:
-                st.metric(team2, count2)
-
-            with m3:
-                st.metric("후보", excluded_count)
-
-            # ==================================================
-            # 27. 후보 ID로 팀 지정
-            # ==================================================
-
-            st.markdown("### ➕ 후보 관리")
-
-            if candidate_ids:
-
-                control1, control2 = st.columns(2)
-
-                with control1:
-
-                    selected_id = st.selectbox(
-                        "후보 ID",
-                        candidate_ids,
-                        key="selected_candidate"
-                    )
-
-                with control2:
-
-                    selected_team = st.selectbox(
-                        "팀 지정",
-                        [
-                            team1,
-                            team2,
-                            "EXCLUDE"
-                        ],
-                        key="selected_candidate_team"
-                    )
-
-                if st.button(
-                    "✅ 선택한 후보 적용",
-                    use_container_width=True
-                ):
-
-                    updated = update_candidate_team(
-                        edited,
-                        selected_id,
-                        selected_team
-                    )
-
-                    st.session_state[
-                        "candidates"
-                    ] = updated
-
-                    st.session_state.pop(
-                        "result",
-                        None
-                    )
-
-                    st.session_state.pop(
-                        "result_signature",
-                        None
-                    )
-
-                    st.session_state["candidate_version"] = (
-                        st.session_state.get(
-                            "candidate_version",
-                            0
-                        ) + 1
-                    )
-
-                    st.rerun()
-
-            # ==================================================
-            # 28. 온볼 공격수
-            # ==================================================
-
-            attack_ids = edited.loc[
-                edited["team"] == attack_team,
-                "id"
-            ].astype(int).tolist()
-
-            if attack_ids:
-
-                handler = st.selectbox(
-                    "🏀 공을 가진 공격수",
-                    attack_ids
-                )
-
-            else:
-
-                handler = None
-
-            # ==================================================
-            # 29. 분석 입력 확인
-            # ==================================================
-
-            analysis_signature = (
-                edited.to_json(orient="records"),
-                attack_team,
-                handler,
-                meters_per_pixel,
-                radius,
-                frame_key
-            )
-
-            if (
-                st.session_state.get("result_signature")
-                != analysis_signature
-            ):
-
-                st.session_state.pop(
-                    "result",
-                    None
-                )
-
-            # ==================================================
-            # 30. B-HVI 분석
-            # ==================================================
-
-            if st.button(
-                "📊 B-HVI 분석 실행",
-                type="primary",
-                use_container_width=True
-            ):
-
-                if handler is None:
-
-                    st.error(
-                        "공격수를 선택하세요."
-                    )
-
-                else:
-
-                    try:
-
-                        a, d, p = analyze(
-                            edited,
-                            attack_team,
-                            team1,
-                            team2,
-                            handler,
-                            meters_per_pixel,
-                            radius
-                        )
-
-                        st.session_state["result"] = (
-                            a,
-                            d,
-                            p,
-                            edited.copy(),
-                            frame.copy(),
-                            attack_team,
-                            meters_per_pixel
-                        )
-
-                        st.session_state[
-                            "result_signature"
-                        ] = analysis_signature
-
-                        st.success(
-                            "분석 완료! 결과 탭을 확인하세요."
-                        )
-
-                    except Exception as error:
-
-                        st.error(str(error))
-
-        else:
-
-            edited = None
-
-            st.info(
-                "AI 후보 탐지 버튼을 눌러주세요."
-            )
-
-    # ==================================================
-    # 31. 왼쪽 영상 화면
-    # ==================================================
-
-    with left:
-
-        st.markdown("### 🏀 경기 화면")
-
-        if edited is not None:
-
-            display_image = draw_candidates(
-                frame,
-                edited,
-                team1,
-                team2
-            )
-
-        else:
-
-            display_image = frame
-
-        st.image(
-            cv2.cvtColor(
-                display_image,
-                cv2.COLOR_BGR2RGB
-            ),
-            use_container_width=True
+with seed_col2:
+
+    seed2 = st.selectbox(
+        f"{team2} 대표 선수 ID",
+        candidate_ids,
+        index=min(
+            1,
+            len(candidate_ids) - 1
         )
+    )
 
-        st.caption(
-            f"🟡 C = 미선택 후보 | "
-            f"T1 = {team1} | T2 = {team2}"
-        )
+with seed_col3:
 
-        with st.expander(
-            "🎬 원본 영상 재생"
-        ):
+    st.write("")
 
-            st.video(video_bytes)
+    auto_classify = st.button(
+        "🎨 유니폼 자동 분류",
+        use_container_width=True
+    )
 
 
-# ==================================================
-# 32. 분석 결과 탭
-# ==================================================
+if auto_classify:
 
-with tab_result:
+    if seed1 == seed2:
 
-    if "result" not in st.session_state:
-
-        st.info(
-            "선수 분석 탭에서 B-HVI 분석을 실행하세요."
+        st.error(
+            "서로 다른 대표 선수 ID를 선택하세요."
         )
 
     else:
 
-        (
-            attack_result,
-            defense_result,
-            pair_result,
-            used_players,
-            source_frame,
-            used_attack_team,
-            used_meters_per_pixel
-        ) = st.session_state["result"]
-
-        left_result, right_result = st.columns(
-            [1.5, 1],
-            gap="medium"
+        classified = classify_teams(
+            frame,
+            players,
+            team1,
+            team2,
+            seed1,
+            seed2
         )
 
-        with left_result:
-
-            st.markdown(
-                "### 🏀 공간 분석 화면"
-            )
-
-            final_image = draw_analysis(
-                frame=source_frame,
-                players=used_players,
-                attack_team=used_attack_team,
-                attack_df=attack_result,
-                defense_df=defense_result,
-                show_ids=show_ids,
-                show_attack_space=show_attack_space,
-                show_defense_zones=show_defense_zones,
-                show_scores=show_scores,
-                zone_radius_m=zone_radius_m,
-                meters_per_pixel=used_meters_per_pixel,
-                zone_opacity=zone_opacity
-            )
-
-            st.image(
-                cv2.cvtColor(
-                    final_image,
-                    cv2.COLOR_BGR2RGB
-                ),
-                use_container_width=True
-            )
-
-            st.caption(
-                "🟢 공격 공간 | 🔴 수비 영역 | "
-                "A 공격수 | D 수비수"
-            )
-
-            success, image_buffer = cv2.imencode(
-                ".png",
-                final_image
-            )
-
-            if success:
-
-                st.download_button(
-                    "📥 분석 이미지 다운로드",
-                    image_buffer.tobytes(),
-                    "BHVI_8_8_result.png",
-                    "image/png",
-                    use_container_width=True
-                )
-
-        with right_result:
-
-            st.markdown(
-                "### 📊 공격 공간 분석"
-            )
-
-            attack_chart = attack_result.set_index(
-                "attacker"
-            )[
-                [
-                    "openness",
-                    "pressure_percent"
-                ]
-            ]
-
-            st.bar_chart(
-                attack_chart,
-                height=230
-            )
-
-            st.markdown(
-                "### 🛡️ 수비 영향력"
-            )
-
-            defense_chart = defense_result.set_index(
-                "defender"
-            )[
-                [
-                    "BHVI_defense",
-                    "BHVI_offball"
-                ]
-            ]
-
-            st.bar_chart(
-                defense_chart,
-                height=230
-            )
-
-        st.divider()
-
-        st.markdown(
-            "### 🏀 선수별 공간 해석"
+        st.session_state["players"] = (
+            classified
         )
 
-        for row_index, player in attack_result.iterrows():
+        st.session_state["editor_version"] += 1
 
-            pid = int(player["attacker"])
+        players = classified
 
-            openness = float(
-                player["openness"]
-            )
-
-            pressure = float(
-                player["pressure_percent"]
-            )
-
-            with st.expander(
-                f"A{pid} | 공간 개방도 {openness:.1f}점"
-            ):
-
-                c1, c2 = st.columns(2)
-
-                with c1:
-
-                    st.metric(
-                        "🟢 공간 개방도",
-                        f"{openness:.1f}"
-                    )
-
-                with c2:
-
-                    st.metric(
-                        "🔴 수비 압박도",
-                        f"{pressure:.1f}"
-                    )
-
-                if openness >= 70:
-
-                    st.success(
-                        "상대적으로 자유로운 공간입니다."
-                    )
-
-                elif openness >= 45:
-
-                    st.warning(
-                        "공간이 있지만 수비 영향도 존재합니다."
-                    )
-
-                else:
-
-                    st.error(
-                        "수비 압박이 큰 공간입니다."
-                    )
+        st.success(
+            "유니폼 색상 기반 분류를 완료했습니다. "
+            "아래에서 잘못 분류된 선수를 수정하세요."
+        )
 
 
-# ==================================================
-# 33. 상세 데이터 탭
-# ==================================================
+# =========================================================
+# 21. 선수 후보 확인
+# =========================================================
 
-with tab_detail:
+left, right = st.columns(
+    [1.4, 1],
+    gap="medium"
+)
 
-    st.markdown(
-        "### 📋 선수 및 분석 데이터"
+with left:
+
+    st.subheader("📸 선수 ID 확인")
+
+    preview = draw_candidates(
+        frame,
+        players
     )
 
-    if "candidates" in st.session_state:
+    st.image(
+        to_rgb(preview),
+        use_container_width=True
+    )
 
-        st.markdown(
-            "#### 👥 선수 후보 데이터"
-        )
+    st.caption(
+        "회색은 제외 후보, 초록색은 팀이 지정된 후보입니다."
+    )
 
-        st.dataframe(
-            st.session_state["candidates"],
-            hide_index=True,
-            use_container_width=True,
-            height=250
-        )
 
-    if "result" in st.session_state:
+with right:
 
-        (
-            attack_result,
-            defense_result,
-            pair_result,
-            used_players,
-            source_frame,
-            used_attack_team,
-            used_meters_per_pixel
-        ) = st.session_state["result"]
+    st.subheader("📝 선수 선택 및 수정")
 
-        data_tab1, data_tab2, data_tab3 = st.tabs(
-            [
-                "공격 데이터",
-                "수비 데이터",
-                "거리 데이터"
-            ]
-        )
+    st.caption(
+        "team 열을 눌러 팀을 지정하세요. "
+        "AI가 놓친 선수도 탐지 후보에 ID가 있다면 "
+        "여기서 직접 추가할 수 있습니다."
+    )
 
-        with data_tab1:
-
-            st.dataframe(
-                attack_result,
-                hide_index=True,
-                use_container_width=True
-            )
-
-        with data_tab2:
-
-            st.dataframe(
-                defense_result,
-                hide_index=True,
-                use_container_width=True
-            )
-
-        with data_tab3:
-
-            st.dataframe(
-                pair_result,
-                hide_index=True,
-                use_container_width=True
-            )
-
-        st.markdown(
-            "### 📥 데이터 다운로드"
-        )
-
-        download_tables = [
-            (
-                "공격 CSV",
-                attack_result,
-                "BHVI_attack.csv"
-            ),
-            (
-                "수비 CSV",
-                defense_result,
-                "BHVI_defense.csv"
-            ),
-            (
-                "거리 CSV",
-                pair_result,
-                "BHVI_distances.csv"
-            ),
-            (
-                "선수 CSV",
-                used_players,
-                "BHVI_players.csv"
-            )
+    editable = players[
+        [
+            "id",
+            "team",
+            "confidence"
         ]
+    ].copy()
 
-        for title, table, filename in download_tables:
-
-            st.download_button(
-                "📥 " + title,
-                table.to_csv(
-                    index=False
-                ).encode("utf-8-sig"),
-                filename,
-                "text/csv"
+    edited = st.data_editor(
+        editable,
+        hide_index=True,
+        use_container_width=True,
+        disabled=[
+            "id",
+            "confidence"
+        ],
+        column_config={
+            "id": st.column_config.NumberColumn(
+                "선수 ID"
+            ),
+            "team": st.column_config.SelectboxColumn(
+                "팀",
+                options=[
+                    "EXCLUDE",
+                    team1,
+                    team2
+                ],
+                required=True
+            ),
+            "confidence": st.column_config.NumberColumn(
+                "AI 신뢰도",
+                format="%.3f"
             )
-
-    with st.expander(
-        "📘 B-HVI 분석 원리"
-    ):
-
-        st.markdown(
-            """
-            수비 영향력
-
-            I(d) = r / (d + r)
-
-            공격 공간 점수
-
-            space_score = 1 / (1 + pressure)
-
-            공격 공간 개방도
-
-            openness = 100 × space_score
-
-            수비 압박도
-
-            pressure_percent = 100 - openness
-
-            유니폼 자동 분류
-
-            대표 선수의 상체 LAB 색상과
-            다른 후보의 상체 색상을 비교합니다.
-
-            주의
-
-            모든 점수는 단일 프레임의 선수 위치를
-            바탕으로 계산한 실험용 지표입니다.
-
-            실제 코트 면적이나 정확한 수비 가능 거리를
-            측정한 값이 아닙니다.
-            """
+        },
+        key=(
+            "player_editor"
+            + str(
+                st.session_state["editor_version"]
+            )
+            + ""
+            + team1
+            + ""
+            + team2
         )
+    )
+
+    team_map = dict(
+        zip(
+            edited["id"].astype(int),
+            edited["team"]
+        )
+    )
+
+    players = players.copy()
+
+    players["team"] = (
+        players["id"]
+        .map(team_map)
+        .fillna("EXCLUDE")
+    )
+
+    st.session_state["players"] = (
+        players
+    )
+
+    selected_count = int(
+        (
+            players["team"] != "EXCLUDE"
+        ).sum()
+    )
+
+    st.metric(
+        "선택된 선수",
+        f"{selected_count}명"
+    )
+
+    st.caption(
+        "10명 제한은 적용하지 않았습니다. "
+        "필요한 후보를 직접 선택하거나 제외할 수 있습니다."
+    )
 
 
-# ==================================================
-# 34. 하단 안내
-# ==================================================
+# =========================================================
+# 22. 공격팀 선택
+# =========================================================
 
 st.divider()
 
+st.subheader("🏀 공격 및 수비 설정")
+
+attack_col, handler_col = st.columns(2)
+
+with attack_col:
+
+    # 오류 수정:
+    # selectbox에는 horizontal 옵션이 없음
+    # radio를 사용하여 가로 선택 구현
+
+    attack_team = st.radio(
+        "현재 공격팀",
+        [team1, team2],
+        horizontal=True
+    )
+
+
+attackers = players[
+    players["team"] == attack_team
+]
+
+with handler_col:
+
+    if attackers.empty:
+
+        st.warning(
+            "공격팀 선수를 먼저 지정하세요."
+        )
+
+        st.stop()
+
+    handler = st.selectbox(
+        "공 소유 선수 ID",
+        attackers["id"]
+        .astype(int)
+        .tolist()
+    )
+
+
+# =========================================================
+# 23. 분석 실행
+# =========================================================
+
+valid_players = players[
+    players["team"] != "EXCLUDE"
+].copy()
+
+defenders = valid_players[
+    valid_players["team"] != attack_team
+]
+
+if defenders.empty:
+
+    st.warning(
+        "수비팀 선수를 한 명 이상 지정하세요."
+    )
+
+    st.stop()
+
+
+try:
+
+    atk, dfs, pair = analyze(
+        valid_players,
+        attack_team,
+        handler,
+        meters_per_pixel,
+        radius
+    )
+
+except Exception as e:
+
+    st.error(
+        f"B-HVI 계산 오류: {e}"
+    )
+
+    st.stop()
+
+
+# =========================================================
+# 24. 분석 이미지
+# =========================================================
+
+result_image = annotate(
+    frame,
+    valid_players,
+    atk,
+    dfs,
+    attack_team,
+    show_radius,
+    radius,
+    meters_per_pixel
+)
+
+
+# =========================================================
+# 25. 결과 대시보드
+# =========================================================
+
+st.divider()
+
+st.header("📊 B-HVI 분석 결과")
+
+result_left, result_right = st.columns(
+    [1.4, 1],
+    gap="medium"
+)
+
+with result_left:
+
+    st.subheader("🏀 경기 장면 분석")
+
+    st.image(
+        to_rgb(result_image),
+        use_container_width=True
+    )
+
+    st.caption(
+        "파란색 A: 공격 선수 | "
+        "빨간색 D: 수비 선수 | "
+        "붉은 영역: 수비 영향 반경"
+    )
+
+
+with result_right:
+
+    st.subheader("📈 공간 분석 요약")
+
+    avg_attack = float(
+        atk["BHVI_attack"].mean()
+    )
+
+    avg_defense = float(
+        dfs["BHVI_defense"].mean()
+    )
+
+    avg_offball = float(
+        dfs["BHVI_offball"].mean()
+    )
+
+    st.metric(
+        "🟦 평균 공격 공간 개방도",
+        f"{avg_attack:.1f} / 100"
+    )
+
+    st.progress(
+        min(
+            1.0,
+            max(
+                0.0,
+                avg_attack / 100
+            )
+        )
+    )
+
+    st.metric(
+        "🟥 평균 수비 영향력",
+        f"{avg_defense:.1f} / 100"
+    )
+
+    st.progress(
+        min(
+            1.0,
+            max(
+                0.0,
+                avg_defense / 100
+            )
+        )
+    )
+
+    st.metric(
+        "🟧 평균 오프볼 수비 영향력",
+        f"{avg_offball:.1f} / 100"
+    )
+
+    st.progress(
+        min(
+            1.0,
+            max(
+                0.0,
+                avg_offball / 100
+            )
+        )
+    )
+
+    st.caption(
+        "각 점수는 해당 장면의 선수들 사이에서 "
+        "상대적으로 정규화한 값입니다. "
+        "100점이 실제 공간 100%를 뜻하지는 않습니다."
+    )
+
+
+# =========================================================
+# 26. 쉬운 결과 해석
+# =========================================================
+
+st.divider()
+
+st.subheader("🧠 AI 분석 결과 쉽게 이해하기")
+
+best_attacker = atk.loc[
+    atk["BHVI_attack"].idxmax()
+]
+
+best_defender = dfs.loc[
+    dfs["BHVI_defense"].idxmax()
+]
+
+best_offball = dfs.loc[
+    dfs["BHVI_offball"].idxmax()
+]
+
+st.success(
+    f"🏀 공격 공간이 가장 많이 열린 선수는 "
+    f"ID {int(best_attacker['attacker'])}번입니다. "
+    f"상대 개방도 점수는 "
+    f"{best_attacker['BHVI_attack']:.1f}점입니다."
+)
+
+st.error(
+    f"🛡️ 전체 수비 영향력이 가장 높은 선수는 "
+    f"ID {int(best_defender['defender'])}번입니다. "
+    f"상대 영향력 점수는 "
+    f"{best_defender['BHVI_defense']:.1f}점입니다."
+)
+
+st.info(
+    f"👀 공을 가지고 있지 않은 공격수들에게 "
+    f"가장 큰 수비 영향력을 보이는 선수는 "
+    f"ID {int(best_offball['defender'])}번입니다. "
+    f"오프볼 영향력 점수는 "
+    f"{best_offball['BHVI_offball']:.1f}점입니다."
+)
+
+st.warning(
+    "주의: 공격 공간 개방도는 실제 열린 면적이 아니라 "
+    "수비수와의 상대적 거리에서 계산한 지표입니다. "
+    "수비 영향력 역시 실제 수비 성공률이나 "
+    "선수의 능력을 직접 나타내지 않습니다."
+)
+
+
+# =========================================================
+# 27. 상세 데이터
+# =========================================================
+
+tab1, tab2, tab3 = st.tabs(
+    [
+        "🏀 공격 분석",
+        "🛡️ 수비 분석",
+        "📏 선수 간 거리"
+    ]
+)
+
+with tab1:
+
+    st.dataframe(
+        atk,
+        use_container_width=True,
+        hide_index=True
+    )
+
+with tab2:
+
+    st.dataframe(
+        dfs,
+        use_container_width=True,
+        hide_index=True
+    )
+
+with tab3:
+
+    st.dataframe(
+        pair,
+        use_container_width=True,
+        hide_index=True
+    )
+
+
+# =========================================================
+# 28. 다운로드
+# =========================================================
+
+st.divider()
+
+st.subheader("💾 분석 결과 저장")
+
+download1, download2, download3 = st.columns(3)
+
+with download1:
+
+    st.download_button(
+        "🖼️ 분석 이미지 다운로드",
+        data=to_png(result_image),
+        file_name="BHVI_analysis.png",
+        mime="image/png",
+        use_container_width=True
+    )
+
+with download2:
+
+    st.download_button(
+        "📊 공격 데이터 다운로드",
+        data=atk.to_csv(
+            index=False
+        ).encode("utf-8-sig"),
+        file_name="BHVI_attack.csv",
+        mime="text/csv",
+        use_container_width=True
+    )
+
+with download3:
+
+    st.download_button(
+        "🛡️ 수비 데이터 다운로드",
+        data=dfs.to_csv(
+            index=False
+        ).encode("utf-8-sig"),
+        file_name="BHVI_defense.csv",
+        mime="text/csv",
+        use_container_width=True
+    )
+
+
+# =========================================================
+# 29. 분석 안내
+# =========================================================
+
+with st.expander(
+    "📖 B-HVI 분석 방법 및 주의사항"
+):
+
+    st.markdown(
+        """
+        ### 1. 선수 탐지
+
+        YOLO11 모델을 사용해 사람 후보를 탐지합니다.
+
+        AI가 탐지한 사람이 모두 농구 선수인 것은 아닙니다.
+
+        ### 2. 팀 분류
+
+        대표 선수 두 명의 유니폼 색상을 비교합니다.
+
+        조명, 피부색, 배경, 유니폼 무늬에 따라
+        분류가 틀릴 수 있습니다.
+
+        ### 3. 공격 공간 개방도
+
+        공격수와 수비수 사이의 거리를 사용합니다.
+
+        수비 압박이 작을수록 높은 점수를 받습니다.
+
+        ### 4. 수비 영향력
+
+        수비수가 공격수들과 얼마나 가까운지를
+        상대적으로 계산합니다.
+
+        ### 5. 오프볼 수비
+
+        공을 가지고 있는 공격수를 제외하고
+        나머지 공격수들에 대한 수비 영향력을 계산합니다.
+
+        ### 6. 수비 범위
+
+        수비 영향 반경을 타원으로 시각화합니다.
+
+        이 타원은 실제 선수의 이동 가능 영역이나
+        코트의 정확한 면적을 의미하지 않습니다.
+
+        ### 7. 한계
+
+        - 단일 프레임 분석
+        - 카메라 원근 보정 없음
+        - 선수 이동 속도 미반영
+        - 공의 실제 위치 자동 추적 없음
+        - 실제 수비 성공률 예측 불가
+
+        본 모델은 교육 및 탐구용 실험 모델입니다.
+        """
+    )
+
+
 st.caption(
-    "B-HVI AI 8.8 | "
-    "Basketball Spatial & Defensive Influence Analysis"
+    "B-HVI AI 8.8.1 | Basketball Spatial Analysis"
 )
